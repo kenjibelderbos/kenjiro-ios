@@ -1,0 +1,46 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project
+        run: brew install xcodegen && xcodegen generate
+      - name: Build (unsigned; Sideloadly signs it with your Apple ID)
+        run: |
+          set -o pipefail
+          xcodebuild -project Kenjiro.xcodeproj -scheme Kenjiro -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} build | tee build.log | grep -E "error|warning: .*Garmin|BUILD" || true
+          test -d build/Build/Products/Release-iphoneos/Kenjiro.app
+      - name: Package .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Kenjiro.app Payload/
+          ls Payload/Kenjiro.app/Frameworks || true
+          zip -qry Kenjiro.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kenjiro-ipa
+          path: Kenjiro.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+      - name: Publish as "latest" release (easy download on the PC)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest Kenjiro.ipa --title "Latest build #${{ github.run_number }}" \
+            --notes "Built from ${{ github.sha }}. Install with Sideloadly." --latest
+    permissions:
+      contents: write

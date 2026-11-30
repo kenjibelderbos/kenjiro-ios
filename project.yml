@@ -1,0 +1,53 @@
+# XcodeGen spec — the Xcode project is generated in CI (no Mac needed to edit it).
+name: Kenjiro
+options:
+  bundleIdPrefix: eu.kenjiro
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  ConnectIQ:
+    url: https://github.com/garmin/connectiq-companion-app-sdk-ios
+    exactVersion: 1.8.0
+targets:
+  Kenjiro:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes: ["www/**"]
+      - path: App/www
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: ConnectIQ
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: eu.kenjiro.app
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        OTHER_LDFLAGS: ["$(inherited)", "-ObjC"]
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Kenjiro
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIStatusBarStyle: UIStatusBarStyleDarkContent
+        UIViewControllerBasedStatusBarAppearance: false
+        UIBackgroundModes: [bluetooth-central]
+        NSBluetoothAlwaysUsageDescription: Talks to your Garmin watch during a workout.
+        NSBluetoothPeripheralUsageDescription: Talks to your Garmin watch during a workout.
+        LSApplicationQueriesSchemes: [gcm-ciq]
+        CFBundleURLTypes:
+          - CFBundleURLName: eu.kenjiro.app.ciq
+            CFBundleURLSchemes: [kenjiro-ciq]

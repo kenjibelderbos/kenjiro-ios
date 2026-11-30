@@ -1,0 +1,119 @@
+import ConnectIQ
+import Foundation
+
+/// Thin pipe to Garmin's Connect IQ iOS SDK. No workout logic here (docs/plan/07: Swift is a dumb pipe).
+/// Every SDK call stays on the main thread (crashes otherwise, see mawaqit/watch_connectivity#2).
+protocol GarminEvents: AnyObject {
+    func emit(_ name: String, _ data: [String: Any])
+}
+
+final class Garmin: NSObject, IQDeviceEventDelegate, IQAppMessageDelegate, IQUIOverrideDelegate {
+    static let shared = Garmin()
+
+    /// The watch app's id from watch/manifest.xml
+    static let watchAppId = UUID(uuidString: "1018e660-b005-46a6-ab9a-73095c120dc0")!
+    static let urlScheme = "kenjiro-ciq"
+    private static let deviceKey = "garmin.device.v1"
+
+    private weak var events: GarminEvents?
+    private(set) var device: IQDevice?
+    private var app: IQApp?
+    private var ciq: ConnectIQ { ConnectIQ.sharedInstance() }
+
+    // IQDeviceStatus / IQSendMessageResult by raw value, in header order (no guessing of Swift case names)
+    private static let statusNames = ["invalid", "bluetooth_not_ready", "not_found", "not_connected", "connected"]
+    private static let resultNames = ["success", "unknown", "internal_error", "device_not_available", "app_not_found",
+                                      "device_busy", "unsupported_type", "insufficient_memory", "timeout",
+                                      "max_retries", "prompt_not_displayed", "app_already_running"]
+
+    func start(events: GarminEvents) {
+        self.events = events
+        ciq.initialize(withUrlScheme: Garmin.urlScheme, uiOverrideDelegate: self,
+                       stateRestorationIdentifier: "eu.kenjiro.app.ciq")
+        if let data = UserDefaults.standard.data(forKey: Garmin.deviceKey),
+           let d = try? NSKeyedUnarchiver.unarchivedObject(ofClass: IQDevice.self, from: data) {
+            use(d)
+        }
+    }
+
+    /// Opens Garmin Connect to pick the watch; the answer comes back through handle(url:)
+    func select() { ciq.showConnectIQDeviceSelection() }
+
+    func handle(url: URL) -> Bool {
+        guard url.scheme == Garmin.urlScheme else { return false }
+        let list = (ciq.parseDeviceSelectionResponse(from: url) as? [IQDevice]) ?? []
+        events?.emit("garmin.devices", ["count": list.count,
+                                         "names": list.map { $0.friendlyName ?? "?" }])
+        if let d = list.first {
+            if let data = try? NSKeyedArchiver.archivedData(withRootObject: d, requiringSecureCoding: true) {
+                UserDefaults.standard.set(data, forKey: Garmin.deviceKey)
+            }
+            use(d)
+        }
+        return true
+    }
+
+    private func use(_ d: IQDevice) {
+        if let old = device { ciq.unregister(forDeviceEvents: old, delegate: self) }
+        ciq.unregisterForAllAppMessages(self)
+        device = d
+        // device events and app messages are registered separately: a cold start from Garmin Connect
+        // can otherwise miss the message registration (TrailBuddy #665)
+        ciq.register(forDeviceEvents: d, delegate: self)
+        let a = IQApp(uuid: Garmin.watchAppId, storeUuid: Garmin.watchAppId, device: d)
+        app = a
+        ciq.register(forAppMessages: a, delegate: self)
+        events?.emit("garmin.device", info())
+    }
+
+    func info() -> [String: Any] {
+        guard let d = device else { return ["device": NSNull()] }
+        let raw = ciq.getDeviceStatus(d).rawValue
+        return ["device": ["name": d.friendlyName ?? "", "model": d.modelName ?? "", "id": d.uuid?.uuidString ?? ""],
+                "status": Garmin.name(Garmin.statusNames, raw)]
+    }
+
+    func appStatus(_ done: @escaping ([String: Any]) -> Void) {
+        guard let a = app else { return done(["installed": NSNull(), "reason": "no device"]) }
+        ciq.getAppStatus(a) { st in
+            guard let st = st else { return done(["installed": NSNull(), "reason": "no answer"]) }
+            done(["installed": st.isInstalled, "version": Int(st.version)])
+        }
+    }
+
+    func send(_ message: Any, _ done: @escaping ([String: Any]) -> Void) {
+        guard let a = app else { return done(["result": "no_device"]) }
+        let t0 = Date()
+        ciq.sendMessage(message, to: a, progress: { _, _ in }, completion: { result in
+            done(["result": Garmin.name(Garmin.resultNames, result.rawValue),
+                  "ms": Int(Date().timeIntervalSince(t0) * 1000)])
+        })
+    }
+
+    private static func name(_ names: [String], _ raw: Int) -> String {
+        raw >= 0 && raw < names.count ? names[raw] : "code_\(raw)"
+    }
+
+    // MARK: delegates (explicit ObjC selectors: these protocol methods are @optional, a wrong Swift
+    // name would compile fine and simply never be called)
+
+    @objc(deviceStatusChanged:status:)
+    func deviceStatusChanged(_ device: IQDevice!, status: IQDeviceStatus) {
+        events?.emit("garmin.status", ["status": Garmin.name(Garmin.statusNames, status.rawValue)])
+    }
+
+    @objc(deviceCharacteristicsDiscovered:)
+    func deviceCharacteristicsDiscovered(_ device: IQDevice!) {
+        events?.emit("garmin.ready", [:])
+    }
+
+    @objc(receivedMessage:fromApp:)
+    func receivedMessage(_ message: Any!, from app: IQApp!) {
+        events?.emit("garmin.message", ["data": message ?? NSNull()])
+    }
+
+    @objc(needsToInstallConnectMobile)
+    func needsToInstallConnectMobile() {
+        events?.emit("garmin.error", ["reason": "Garmin Connect is not installed"])
+    }
+}
