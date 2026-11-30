@@ -37,7 +37,7 @@ final class Garmin: NSObject, IQDeviceEventDelegate, IQAppMessageDelegate, IQUIO
     }
 
     /// Opens Garmin Connect to pick the watch; the answer comes back through handle(url:)
-    func select() { ciq.showConnectIQDeviceSelection() }
+    func select() { ciq.showDeviceSelection() }
 
     func handle(url: URL) -> Bool {
         guard url.scheme == Garmin.urlScheme else { return false }
@@ -55,12 +55,12 @@ final class Garmin: NSObject, IQDeviceEventDelegate, IQAppMessageDelegate, IQUIO
 
     private func use(_ d: IQDevice) {
         if let old = device { ciq.unregister(forDeviceEvents: old, delegate: self) }
-        ciq.unregisterForAllAppMessages(self)
+        ciq.unregister(forAllAppMessages: self)
         device = d
         // device events and app messages are registered separately: a cold start from Garmin Connect
         // can otherwise miss the message registration (TrailBuddy #665)
         ciq.register(forDeviceEvents: d, delegate: self)
-        let a = IQApp(uuid: Garmin.watchAppId, storeUuid: Garmin.watchAppId, device: d)
+        let a = IQApp(uuid: Garmin.watchAppId, store: Garmin.watchAppId, device: d)
         app = a
         ciq.register(forAppMessages: a, delegate: self)
         events?.emit("garmin.device", info())

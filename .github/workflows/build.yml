@@ -14,11 +14,8 @@ jobs:
       - name: Build (unsigned; Sideloadly signs it with your Apple ID)
         run: |
           set -o pipefail
-          xcodebuild -project Kenjiro.xcodeproj -scheme Kenjiro -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} build | tee build.log | grep -E "error|warning: .*Garmin|BUILD" || true
-          test -d build/Build/Products/Release-iphoneos/Kenjiro.app
+          xcodebuild -project Kenjiro.xcodeproj -scheme Kenjiro -configuration Release             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""             CURRENT_PROJECT_VERSION=${{ github.run_number }} build 2>&1 | tee build.log | grep -E "error:|warning:.*Garmin|\*\* BUILD"
+          test -f build/Build/Products/Release-iphoneos/Kenjiro.app/Kenjiro   # the executable, not just resources
       - name: Package .ipa
         run: |
           mkdir -p Payload
