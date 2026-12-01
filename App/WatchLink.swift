@@ -14,7 +14,8 @@ extension GymStore {
         watchStateTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 250_000_000)
             guard let self = self, !Task.isCancelled else { return }
-            Garmin.shared.send(["t": "s", "s": self.watchSnapshot() ?? NSNull()]) { _ in }
+            let snap: Any = self.watchSnapshot() ?? NSNull()
+            Garmin.shared.send(["t": "s", "s": snap]) { _ in }
         }
     }
 
