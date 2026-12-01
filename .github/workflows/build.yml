@@ -109,3 +109,42 @@ jobs:
         with:
           name: testflight-logs
           path: "*.log"
+
+  # Screenshots of the native screens from the iOS simulator (demo data, no login, no server) -> artifact "screens"
+  screens:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate Xcode project
+        run: brew install xcodegen && xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Kenjiro.xcodeproj -scheme Kenjiro -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 \
+            | tee sim.log | grep -E "error:|\*\* BUILD"
+      - name: Run and screenshot
+        run: |
+          RT=$(xcrun simctl list runtimes | grep -E '^iOS' | tail -1 | sed -E 's/.* - (com\.apple[^ ]+).*/\1/')
+          DT=$(xcrun simctl list devicetypes | grep -E 'iPhone [0-9]+ Pro \(' | tail -1 | sed -E 's/.*\((com\.apple[^)]+)\).*/\1/')
+          echo "runtime $RT device $DT"
+          UDID=$(xcrun simctl create shots "$DT" "$RT")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Kenjiro.app
+          mkdir -p shots
+          shot() { name=$1; shift
+            xcrun simctl terminate "$UDID" eu.kenjiro.app 2>/dev/null || true
+            xcrun simctl launch "$UDID" eu.kenjiro.app "$@"; sleep 7
+            xcrun simctl io "$UDID" screenshot "shots/$name.png"; }
+          shot 1-login -demo -login
+          shot 2-start -demo
+          shot 3-workout -demo -workout
+          shot 4-rest -demo -workout -rest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: |
+            shots/*.png
+            sim.log

@@ -1,28 +1,54 @@
+import SwiftUI
 import UIKit
 
 @main
-final class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-    let shell = ShellViewController()
+struct KenjiroApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    @StateObject private var account = Account.shared
+    @StateObject private var gym = GymStore()
+    @Environment(\.scenePhase) private var phase
 
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(account)
+                .environmentObject(gym)
+                .onOpenURL { url in _ = Garmin.shared.handle(url: url) }   // Garmin Connect returns here
+        }
+        .onChange(of: phase) { p in
+            if p == .active { Rest.shared.tidy() }
+            EventHub.shared.emit("app.state", ["state": p == .background ? "background" : "active"])
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
-                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        Garmin.shared.start(events: shell)
-        window = UIWindow(frame: UIScreen.main.bounds)
-        window?.rootViewController = shell
-        window?.makeKeyAndVisible()
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        Garmin.shared.start(events: EventHub.shared)
+        // native chrome in the house colours
+        let tab = UITabBarAppearance()
+        tab.configureWithOpaqueBackground()
+        tab.backgroundColor = UIColor(Ink.paperHi)
+        tab.shadowColor = UIColor(Ink.rule)
+        for item in [tab.stackedLayoutAppearance, tab.inlineLayoutAppearance, tab.compactInlineLayoutAppearance] {
+            item.normal.iconColor = UIColor(Ink.muted)
+            item.normal.titleTextAttributes = [.foregroundColor: UIColor(Ink.muted), .font: UIFont.systemFont(ofSize: 10, weight: .semibold)]
+            item.selected.iconColor = UIColor(Ink.vermilion)
+            item.selected.titleTextAttributes = [.foregroundColor: UIColor(Ink.vermilion), .font: UIFont.systemFont(ofSize: 10, weight: .semibold)]
+        }
+        UITabBar.appearance().standardAppearance = tab
+        UITabBar.appearance().scrollEdgeAppearance = tab
         return true
     }
+}
 
-    // Garmin Connect returns here after the user picked a watch
-    func application(_ app: UIApplication, open url: URL,
-                     options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        return Garmin.shared.handle(url: url)
+/// Garmin / app events go to every live web view (the watch page listens)
+final class EventHub: GarminEvents {
+    static let shared = EventHub()
+    private var views = NSHashTable<ShellViewController>.weakObjects()
+    func add(_ v: ShellViewController) { views.add(v) }
+    func emit(_ name: String, _ data: [String: Any]) {
+        for v in views.allObjects { v.emit(name, data) }
     }
-
-    func applicationDidBecomeActive(_ application: UIApplication) {
-        Rest.shared.tidy()
-        shell.emit("app.state", ["state": "active"])
-    }
-    func applicationDidEnterBackground(_ application: UIApplication) { shell.emit("app.state", ["state": "background"]) }
 }
