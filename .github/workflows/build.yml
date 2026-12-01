@@ -125,11 +125,10 @@ jobs:
             | tee sim.log | grep -E "error:|\*\* BUILD"
       - name: Run and screenshot
         run: |
-          RT=$(xcrun simctl list runtimes | grep -E '^iOS' | tail -1 | sed -E 's/.* - (com\.apple[^ ]+).*/\1/')
-          DT=$(xcrun simctl list devicetypes | grep -E 'iPhone [0-9]+ Pro \(' | tail -1 | sed -E 's/.*\((com\.apple[^)]+)\).*/\1/')
-          echo "runtime $RT device $DT"
-          UDID=$(xcrun simctl create shots "$DT" "$RT")
-          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          # a preinstalled iPhone "Pro" on the newest iOS runtime (JSON, not text parsing)
+          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+ Pro$"))] | sort_by(.name) | last | .udid')
+          xcrun simctl list devices available | grep "$UDID"
+          xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 || true
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Kenjiro.app
           mkdir -p shots
