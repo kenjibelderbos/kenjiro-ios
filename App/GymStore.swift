@@ -288,7 +288,8 @@ final class GymStore: ObservableObject {
         guard var s = session else { return }
         func find() -> (Int, Int)? {
             for (ei, e) in s.exercises.enumerated() {
-                if let si = e.sets.firstIndex(where: { (op["cid"] as? String).map { c in $0.cid == c } ?? ($0.sid == op["id"] as? Int) }) { return (ei, si) }
+                let cid = op["cid"] as? String, sid = op["id"] as? Int
+                if let si = e.sets.firstIndex(where: { set in cid != nil ? set.cid == cid : set.sid == sid }) { return (ei, si) }
             }
             return nil
         }
