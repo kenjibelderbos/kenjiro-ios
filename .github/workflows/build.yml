@@ -6,9 +6,14 @@ on:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - name: Use the newest Xcode 26 (App Store Connect requires the iOS 26 SDK)
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
       - name: Generate Xcode project
         run: brew install xcodegen && xcodegen generate
       - name: Build (unsigned; Sideloadly signs it with your Apple ID)
@@ -46,7 +51,7 @@ jobs:
   # ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (contents of AuthKey_XXXX.p8), APPLE_TEAM_ID.
   # Signing is "cloud managed" by Xcode with that key: no certificates on any PC, no Mac.
   testflight:
-    runs-on: macos-15
+    runs-on: macos-26
     if: github.ref == 'refs/heads/main'
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -61,6 +66,12 @@ jobs:
           else echo "::notice::No App Store Connect key in the secrets yet - TestFlight upload skipped"; fi
       - uses: actions/checkout@v4
         if: steps.chk.outputs.go
+      - name: Use the newest Xcode 26 (App Store Connect requires the iOS 26 SDK)
+        if: steps.chk.outputs.go
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
       - name: Generate Xcode project
         if: steps.chk.outputs.go
         run: brew install xcodegen && xcodegen generate
