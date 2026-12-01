@@ -70,7 +70,7 @@ func fmt(_ v: Double?) -> String {
 /// changes reach us through the server for now (Bluetooth link next).
 @MainActor
 final class GymStore: ObservableObject {
-    @Published private(set) var session: GymSession?
+    @Published private(set) var session: GymSession? { didSet { watchRev += 1; sendWatchState() } }
     @Published private(set) var pack = GymPack(templates: [], library: [])
     @Published private(set) var online = true
     @Published private(set) var restEnd: Date?
@@ -81,6 +81,16 @@ final class GymStore: ObservableObject {
     @Published var notice: String?
 
     private var queue: [[String: Any]] = [] { didSet { pendingCount = queue.count } }
+    // watch link state (WatchLink.swift)
+    var watchStateTask: Task<Void, Never>?
+    var watchIds: [String: Int] = [:]
+    var watchCids: [Int: String] = [:]
+    var nextWatchId = 1
+    var watchMapWid: String?
+    var watchRev = 0
+    var watchSeen: Date?
+    var watchOpIds: [String] = []
+    private var beat = 0
     private var sending = false
     private var retryAt = Date.distantPast
     private var retryDelay: TimeInterval = 2
@@ -122,6 +132,7 @@ final class GymStore: ObservableObject {
         pollTask = Task { [weak self] in
             await self?.refreshPack()
             while !Task.isCancelled {
+                await self?.heartbeat()
                 await self?.tick()
                 try? await Task.sleep(nanoseconds: 2_000_000_000)      // every 2 s, as the web app
             }
@@ -134,6 +145,13 @@ final class GymStore: ObservableObject {
               let d = try? JSONSerialization.data(withJSONObject: r), let p = try? JSONDecoder().decode(GymPack.self, from: d) else { return }
         pack = p
         try? d.write(to: Self.file("pack.json"), options: .atomic)
+    }
+
+    /// Every ~4 s while the app is open: tells the watch the phone is here (it then uses Bluetooth, not the internet)
+    private func heartbeat() async {
+        beat += 1
+        guard beat % 2 == 0, Garmin.shared.device != nil else { return }
+        Garmin.shared.send(["t": "hb"]) { _ in }
     }
 
     private func tick() async {
@@ -228,16 +246,22 @@ final class GymStore: ObservableObject {
         push(["op": "workout.finish"], apply: false)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         notice = online ? "Workout saved." : "Workout saved on this iPhone. It uploads when you have a connection."
+        Garmin.shared.send(["t": "saved"]) { _ in }        // the watch saves its Garmin recording
         clearLocal()
     }
 
     func discard() {
         guard session != nil else { return }
         push(["op": "workout.discard"], apply: false)
+        Garmin.shared.send(["t": "discarded"]) { _ in }
         clearLocal()
     }
 
     // MARK: ops + queue
+
+    func newSetCid() -> String { newCid() }
+    func watchStartRest(_ seconds: Int) { startRest(seconds: seconds) }
+    func pushFromWatch(_ op: [String: Any]) { push(op) }
 
     private func newCid() -> String { seq += 1; UserDefaults.standard.set(seq, forKey: "gym.opseq"); return "\(device)-c\(seq)" }
 
@@ -363,6 +387,7 @@ final class GymStore: ObservableObject {
     private func startRest(seconds: Int) { setRest(Date().addingTimeInterval(TimeInterval(seconds)), total: seconds) }
     private func setRest(_ end: Date, total: Int) {
         restEnd = end; restTotal = total
+        sendWatchState()
         UserDefaults.standard.set(end, forKey: "gym.restEnd"); UserDefaults.standard.set(total, forKey: "gym.restTotal")
         guard let s = session else { return }
         let next = s.exercises.lazy.flatMap { e in e.sets.map { (e, $0) } }.first { !$0.1.done }
@@ -371,6 +396,7 @@ final class GymStore: ObservableObject {
     }
     private func stopRest() {
         restEnd = nil; UserDefaults.standard.removeObject(forKey: "gym.restEnd"); Rest.shared.stop()
+        sendWatchState()
     }
 
     // MARK: persistence

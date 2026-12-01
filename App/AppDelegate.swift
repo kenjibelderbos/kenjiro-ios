@@ -14,6 +14,7 @@ struct KenjiroApp: App {
                 .environmentObject(account)
                 .environmentObject(gym)
                 .onOpenURL { url in _ = Garmin.shared.handle(url: url) }   // Garmin Connect returns here
+                .onAppear { EventHub.shared.gym = gym }                    // watch messages -> the workout
         }
         .onChange(of: phase) { p in
             if p == .active { Rest.shared.tidy() }
@@ -47,8 +48,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 final class EventHub: GarminEvents {
     static let shared = EventHub()
     private var views = NSHashTable<ShellViewController>.weakObjects()
+    weak var gym: GymStore?
     func add(_ v: ShellViewController) { views.add(v) }
     func emit(_ name: String, _ data: [String: Any]) {
         for v in views.allObjects { v.emit(name, data) }
+        if name == "garmin.message" {
+            let msg = data["data"]
+            Task { @MainActor in self.gym?.watchMessage(msg) }
+        } else if name == "garmin.status" || name == "garmin.device" {
+            Task { @MainActor in self.gym?.sendWatchState() }
+        }
     }
 }
