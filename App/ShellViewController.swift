@@ -71,6 +71,8 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
         case "garmin.info": reply(Garmin.shared.info())
         case "garmin.appStatus": Garmin.shared.appStatus(reply)
         case "garmin.send": Garmin.shared.send(args["data"] ?? NSNull(), reply)
+        case "rest.update": Rest.shared.update(args); reply(["ok": true])
+        case "rest.stop": Rest.shared.stop(); reply(["ok": true])
         case "app.info":
             reply(["version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "",
                    "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "",

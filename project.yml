@@ -3,7 +3,7 @@ name: Kenjiro
 options:
   bundleIdPrefix: eu.kenjiro
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "16.2"
 packages:
   ConnectIQ:
     url: https://github.com/garmin/connectiq-companion-app-sdk-ios
@@ -15,11 +15,13 @@ targets:
     sources:
       - path: App
         excludes: ["www/**"]
+      - Shared
       - path: App/www
         type: folder
         buildPhase: resources
     dependencies:
       - package: ConnectIQ
+      - target: RestWidget
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: eu.kenjiro.app
@@ -45,9 +47,33 @@ targets:
         UIStatusBarStyle: UIStatusBarStyleDarkContent
         UIViewControllerBasedStatusBarAppearance: false
         UIBackgroundModes: [bluetooth-central]
+        NSSupportsLiveActivities: true
         NSBluetoothAlwaysUsageDescription: Talks to your Garmin watch during a workout.
         NSBluetoothPeripheralUsageDescription: Talks to your Garmin watch during a workout.
         LSApplicationQueriesSchemes: [gcm-ciq]
         CFBundleURLTypes:
           - CFBundleURLName: eu.kenjiro.app.ciq
             CFBundleURLSchemes: [kenjiro-ciq]
+
+  RestWidget:                       # Live Activity: rest timer on the lock screen + Dynamic Island
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: eu.kenjiro.app.rest
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Kenjiro rest
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

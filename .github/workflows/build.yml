@@ -41,3 +41,56 @@ jobs:
             --notes "Built from ${{ github.sha }}. Install with Sideloadly." --latest
     permissions:
       contents: write
+
+  # Signed build -> TestFlight. Skips itself until the App Store Connect key is in the repo secrets:
+  # ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (contents of AuthKey_XXXX.p8), APPLE_TEAM_ID.
+  # Signing is "cloud managed" by Xcode with that key: no certificates on any PC, no Mac.
+  testflight:
+    runs-on: macos-15
+    if: github.ref == 'refs/heads/main'
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      TEAM: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - name: Key present?
+        id: chk
+        run: |
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_KEY_P8" ] && [ -n "$TEAM" ]; then echo "go=1" >> "$GITHUB_OUTPUT"
+          else echo "::notice::No App Store Connect key in the secrets yet - TestFlight upload skipped"; fi
+      - uses: actions/checkout@v4
+        if: steps.chk.outputs.go
+      - name: Generate Xcode project
+        if: steps.chk.outputs.go
+        run: brew install xcodegen && xcodegen generate
+      - name: Archive (signed)
+        if: steps.chk.outputs.go
+        run: |
+          set -o pipefail
+          KEY="$RUNNER_TEMP/AuthKey.p8"; printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          AUTH="-allowProvisioningUpdates -authenticationKeyPath $KEY -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
+          xcodebuild -project Kenjiro.xcodeproj -scheme Kenjiro -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Kenjiro.xcarchive" archive CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION=${{ github.run_number }} $AUTH 2>&1 | tee archive.log | grep -E "error:|\*\* ARCHIVE"
+      - name: Upload to TestFlight
+        if: steps.chk.outputs.go
+        run: |
+          set -o pipefail
+          KEY="$RUNNER_TEMP/AuthKey.p8"
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><false/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Kenjiro.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee export.log | grep -E "error:|EXPORT|Upload"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.chk.outputs.go
+        with:
+          name: testflight-logs
+          path: "*.log"

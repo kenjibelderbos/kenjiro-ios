@@ -4,3 +4,4 @@ Payload/
 *.ipa
 App/Info.plist
 .DS_Store
+Widget/Info.plist

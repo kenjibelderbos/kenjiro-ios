@@ -20,6 +20,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return Garmin.shared.handle(url: url)
     }
 
-    func applicationDidBecomeActive(_ application: UIApplication) { shell.emit("app.state", ["state": "active"]) }
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        Rest.shared.tidy()
+        shell.emit("app.state", ["state": "active"])
+    }
     func applicationDidEnterBackground(_ application: UIApplication) { shell.emit("app.state", ["state": "background"]) }
 }
