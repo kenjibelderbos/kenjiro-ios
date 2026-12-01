@@ -17,6 +17,16 @@ struct GymTab: View {
         .alert("Gym", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(store.error ?? "") }
+        .overlay(alignment: .top) {
+            if let n = store.notice {
+                Text(n).font(.subheadline.weight(.medium)).foregroundStyle(Ink.paperHi).multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.vertical, 11).background(Ink.navy, in: RoundedRectangle(cornerRadius: 2))
+                    .padding(.horizontal, 20).padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task { try? await Task.sleep(nanoseconds: 3_500_000_000); withAnimation { store.notice = nil } }
+            }
+        }
+        .animation(.easeOut(duration: 0.25), value: store.notice)
     }
 }
 
@@ -24,7 +34,6 @@ struct GymTab: View {
 
 struct StartView: View {
     @EnvironmentObject var store: GymStore
-    @State private var starting = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -34,26 +43,29 @@ struct StartView: View {
                     NavigationLink { WatchScreen() } label: { Caps("Watch", color: Ink.vermilion) }
                 }
                 .padding(.top, 8)
-                Button { Task { starting = true; await store.start(template: nil); starting = false } } label: {
-                    Text(starting ? "Starting…" : "Start an empty workout")
+                Button { store.start(template: nil) } label: { Text("Start an empty workout") }
+                    .buttonStyle(PrimaryButtonStyle())
+                if store.pendingCount > 0 {
+                    HStack(spacing: 8) {
+                        Circle().fill(Ink.gold).frame(width: 7, height: 7)
+                        Text("\(store.pendingCount) change(s) waiting to upload").font(.footnote).foregroundStyle(Ink.muted)
+                    }
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                if !store.templates.isEmpty {
+                if !store.pack.templates.isEmpty {
                     Text("Templates").font(Typo.serif(20, bold: false)).foregroundStyle(Ink.navy).padding(.top, 8)
-                    ForEach(store.templates) { t in
-                        Button { Task { starting = true; await store.start(template: t); starting = false } } label: { TemplateCard(t: t) }
-                            .buttonStyle(.plain)
+                    ForEach(store.pack.templates) { t in
+                        Button { store.start(template: t) } label: { TemplateCard(t: t) }.buttonStyle(.plain)
                     }
                 }
             }
             .padding(.horizontal, 20).padding(.bottom, 30)
         }
-        .refreshable { store.appear() }
+        .refreshable { await store.refreshPack() }
     }
 }
 
 struct TemplateCard: View {
-    let t: GymTemplate
+    let t: GymPack.Template
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 6) {
@@ -63,7 +75,7 @@ struct TemplateCard: View {
                     if let last = t.last { Text(Self.when(last)).font(.footnote).foregroundStyle(Ink.muted) }
                 }
                 ForEach(Array(t.exercises.prefix(6).enumerated()), id: \.offset) { _, e in
-                    Text("\(e.sets) × \(e.name)").font(.subheadline).foregroundStyle(Ink.navy.opacity(0.85))
+                    Text("\(e.sets.filter { $0.kind != "W" }.count) × \(e.name)").font(.subheadline).foregroundStyle(Ink.navy.opacity(0.85))
                 }
                 if t.exercises.count > 6 { Text("+\(t.exercises.count - 6) more").font(.subheadline).foregroundStyle(Ink.muted) }
             }
@@ -104,10 +116,10 @@ struct WorkoutView: View {
         .animation(.easeOut(duration: 0.25), value: store.restEnd != nil)
         .sheet(isPresented: $adding) { AddExerciseSheet { store.addExercise($0) } }
         .confirmationDialog("Finish workout?", isPresented: $confirmFinish, titleVisibility: .visible) {
-            Button("Finish") { Task { _ = await store.finish() } }
+            Button("Finish") { store.finish() }
         } message: { Text(unfinished > 0 ? "\(unfinished) unfinished set(s) will be dropped." : "Nice work.") }
         .confirmationDialog("Discard this workout?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-            Button("Discard", role: .destructive) { Task { await store.discard() } }
+            Button("Discard", role: .destructive) { store.discard() }
         } message: { Text("Nothing will be saved.") }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) } }
@@ -306,7 +318,7 @@ struct RestBar: View {
                 .padding(.horizontal, 16).padding(.bottom, 12)
             }
             .background(Ink.navy)
-            .onChange(of: left <= 0) { over in if over { store.skipRest() } }
+            .onChange(of: left <= 0) { over in if over { store.restOver() } }
         }
     }
 }
@@ -326,14 +338,15 @@ struct AddExerciseSheet: View {
     @Environment(\.dismiss) var dismiss
     let pick: (String) -> Void
     @State private var query = ""
+    private var names: [String] { store.pack.library.map(\.name) }
 
     var body: some View {
         NavigationStack {
             List {
-                if !query.isEmpty && !store.library.contains(where: { $0.caseInsensitiveCompare(query) == .orderedSame }) {
+                if !query.isEmpty && !names.contains(where: { $0.caseInsensitiveCompare(query) == .orderedSame }) {
                     Button { pick(query); dismiss() } label: { Text("Add “\(query)”").foregroundStyle(Ink.vermilion) }
                 }
-                ForEach(store.library.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { name in
+                ForEach(names.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { name in
                     Button { pick(name); dismiss() } label: { Text(name).foregroundStyle(Ink.navy) }
                 }
             }

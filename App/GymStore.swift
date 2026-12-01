@@ -2,16 +2,19 @@ import Foundation
 import SwiftUI
 import UIKit
 
-// MARK: - data (the server's session JSON, app/gym.py session_json)
+// MARK: - data (the server's session JSON, app/gym.py session_json; local workouts use the same shape)
 
 struct GymSet: Codable, Identifiable, Equatable {
-    var id: Int
+    var sid: Int?               // server id (nil until the server has seen the set)
+    var cid: String?            // id made on this phone / the watch (offline-first)
     var kind: String            // "W" warm-up, "N" normal, "D" drop, "F" failure
     var weight: Double?
     var reps: Double?
     var done: Bool
     var prev: Prev?
     struct Prev: Codable, Equatable { var weight: Double?; var reps: Double? }
+    var id: String { cid ?? "s\(sid ?? 0)" }
+    enum CodingKeys: String, CodingKey { case sid = "id", cid, kind, weight, reps, done, prev }
 }
 
 struct GymExercise: Codable, Identifiable, Equatable {
@@ -25,7 +28,8 @@ struct GymExercise: Codable, Identifiable, Equatable {
 }
 
 struct GymSession: Codable, Equatable {
-    var id: Int
+    var id: Int?
+    var wid: String?
     var name: String
     var status: String
     var rev: Int
@@ -36,12 +40,19 @@ struct GymSession: Codable, Equatable {
     struct Rest: Codable, Equatable { var until: Double; var total: Int; var left_s: Int? }
 }
 
-struct GymTemplate: Codable, Identifiable {
-    var id: Int
-    var name: String
-    var last: String?
-    var exercises: [Item]
-    struct Item: Codable { var name: String; var sets: Int }
+/// Offline pack (/api/gym/pack): routines with last time's values, and the exercise library
+struct GymPack: Codable {
+    var templates: [Template]
+    var library: [LibraryItem]
+    struct Template: Codable, Identifiable {
+        var id: Int
+        var name: String
+        var last: String?
+        var exercises: [Ex]
+        struct Ex: Codable { var name: String; var rest_s: Int?; var superset: Int?; var muscles: [String]?; var sets: [S] }
+        struct S: Codable { var kind: String; var prev: GymSet.Prev? }
+    }
+    struct LibraryItem: Codable { var name: String; var muscles: [String]?; var last: [GymSet.Prev] }
 }
 
 /// Number formatting as on the web: 12, 12.5, never 12.0
@@ -52,51 +63,55 @@ func fmt(_ v: Double?) -> String {
 
 // MARK: - store
 
-/// The live workout on the phone. Mirrors static/gym.js: every change is an op (with a unique op_id, so retries
-/// never double a set), applied locally at once, kept in a queue on disk and sent in order. The server applies
-/// each op on its own and lists the ones it refused (`rejected`). The rest timer lives on the server, shared with
-/// the watch. Offline the queue simply waits.
+/// The workout lives on the phone (offline-first, docs/plan/07 IOS-4). Starting, ticking and finishing work with
+/// no signal at all: every change is an op (unique op_id + the time it happened), applied here at once, kept in a
+/// queue on disk, and sent to /api/gym/sync whenever there is a connection. The server builds the same workout
+/// from those ops (addressed by this phone's workout id `wid`), so nothing is lost or doubled. The watch's own
+/// changes reach us through the server for now (Bluetooth link next).
 @MainActor
 final class GymStore: ObservableObject {
     @Published private(set) var session: GymSession?
-    @Published private(set) var templates: [GymTemplate] = []
-    @Published private(set) var library: [String] = []
+    @Published private(set) var pack = GymPack(templates: [], library: [])
     @Published private(set) var online = true
-    @Published private(set) var restEnd: Date?          // this phone's clock
+    @Published private(set) var restEnd: Date?
     @Published private(set) var restTotal = 90
-    @Published var error: String?
     @Published private(set) var startedAt = Date()
+    @Published private(set) var pendingCount = 0
+    @Published var error: String?
+    @Published var notice: String?
 
-    private var queue: [[String: Any]] = []
+    private var queue: [[String: Any]] = [] { didSet { pendingCount = queue.count } }
     private var sending = false
-    private var tempId = -1
     private var retryAt = Date.distantPast
     private var retryDelay: TimeInterval = 2
     private var pollTask: Task<Void, Never>?
     private let demo = ProcessInfo.processInfo.arguments.contains("-demo")
     private let device: String = {
         if let d = UserDefaults.standard.string(forKey: "gym.device") { return d }
-        let d = "i" + String(UUID().uuidString.prefix(6)).lowercased()
+        let d = "i" + String(UUID().uuidString.prefix(5)).lowercased()
         UserDefaults.standard.set(d, forKey: "gym.device"); return d
     }()
-    private var opSeq = UserDefaults.standard.integer(forKey: "gym.opseq")
+    private var seq = UserDefaults.standard.integer(forKey: "gym.opseq")
 
     private var api: GymAPI? { Account.shared.token.map { GymAPI(token: $0) } }
     private static let dir: URL = {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("gym")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d
     }()
+    private static func file(_ n: String) -> URL { dir.appendingPathComponent(n) }
 
     init() {
         if demo { loadDemo(); return }
-        // the workout and the unsent ops survive an app kill or a dead battery
-        if let d = try? Data(contentsOf: Self.dir.appendingPathComponent("session.json")),
-           let s = try? JSONDecoder().decode(GymSession.self, from: d) { session = s; syncRest(s) }
-        if let d = try? Data(contentsOf: Self.dir.appendingPathComponent("queue.json")),
-           let q = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] { queue = q }
-        if let d = try? Data(contentsOf: Self.dir.appendingPathComponent("templates.json")),
-           let t = try? JSONDecoder().decode([GymTemplate].self, from: d) { templates = t }
-        library = UserDefaults.standard.stringArray(forKey: "gym.library") ?? []
+        if let d = try? Data(contentsOf: Self.file("session.json")), let s = try? JSONDecoder().decode(GymSession.self, from: d) {
+            session = s
+            if let t = UserDefaults.standard.object(forKey: "gym.startedAt") as? Date { startedAt = t }
+        }
+        if let d = try? Data(contentsOf: Self.file("queue.json")), let q = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] { queue = q }
+        if let d = try? Data(contentsOf: Self.file("pack.json")), let p = try? JSONDecoder().decode(GymPack.self, from: d) { pack = p }
+        if let end = UserDefaults.standard.object(forKey: "gym.restEnd") as? Date, end > Date() {
+            restEnd = end; restTotal = UserDefaults.standard.integer(forKey: "gym.restTotal")
+        }
+        if session != nil { UIApplication.shared.isIdleTimerDisabled = true }
     }
 
     // MARK: lifecycle
@@ -105,62 +120,67 @@ final class GymStore: ObservableObject {
         guard !demo else { return }
         pollTask?.cancel()
         pollTask = Task { [weak self] in
-            await self?.refreshAll()
+            await self?.refreshPack()
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)      // 2 s, as the web app
                 await self?.tick()
+                try? await Task.sleep(nanoseconds: 2_000_000_000)      // every 2 s, as the web app
             }
         }
     }
     func disappear() { pollTask?.cancel(); pollTask = nil }
 
-    private func refreshAll() async {
-        await poll(force: true)
-        guard let api = api else { return }
-        if let r = try? await api.get("/templates?full=1"), let arr = r["templates"],
-           let d = try? JSONSerialization.data(withJSONObject: arr), let t = try? JSONDecoder().decode([GymTemplate].self, from: d) {
-            templates = t
-            try? d.write(to: Self.dir.appendingPathComponent("templates.json"))
-        }
-        if let r = try? await api.get("/exercises"), let names = r["exercises"] as? [String] {
-            library = names
-            UserDefaults.standard.set(names, forKey: "gym.library")
-        }
+    func refreshPack() async {
+        guard let api = api, let r = try? await api.get("/pack"),
+              let d = try? JSONSerialization.data(withJSONObject: r), let p = try? JSONDecoder().decode(GymPack.self, from: d) else { return }
+        pack = p
+        try? d.write(to: Self.file("pack.json"), options: .atomic)
     }
 
     private func tick() async {
-        if !queue.isEmpty { if Date() >= retryAt { await flush() } } else { await poll(force: false) }
+        if !queue.isEmpty { if Date() >= retryAt { await flush() } } else { await poll() }
     }
 
-    private func poll(force: Bool) async {
+    /// Changes made elsewhere (the watch, the web) — only when nothing of ours is waiting
+    private func poll() async {
         guard let api = api, queue.isEmpty, !sending else { return }
-        let path = (!force && session != nil) ? "/session?rev=\(session!.rev)" : "/session"
+        let path = session?.id != nil ? "/session?rev=\(session!.rev)" : "/session"
         do {
             let r = try await api.get(path)
             online = true
             if r["unchanged"] as? Bool == true { return }
-            if r["session"] is NSNull || r["session"] == nil { adopt(nil); return }
-            if let s = decode(r["session"]) { adopt(s) }
+            let server = decode(r["session"])
+            if let mine = session, server?.wid != mine.wid {
+                // ours is not on the server yet (made offline) and the server has none or another: keep ours
+                if server == nil || mine.id == nil { return }
+            }
+            adopt(server)
         } catch { online = false }
     }
 
-    // MARK: actions (each one an op)
+    // MARK: actions — each one an op
 
-    func start(template: GymTemplate?) async {
-        if demo { return }
-        guard let api = api else { return }
-        do {
-            let r = try await api.post("/start", template.map { ["template": $0.id] } ?? [:])
-            if let s = decode(r["session"]) { adopt(s) }
-            startedAt = Date()
-        } catch { self.error = "Starting needs a connection for now."; online = false }
+    func start(template: GymPack.Template?) {
+        guard session == nil else { return }
+        let wid = "\(device)-\(UUID().uuidString.prefix(8).lowercased())"
+        var exercises: [GymExercise] = []
+        for (i, e) in (template?.exercises ?? []).enumerated() {
+            exercises.append(GymExercise(pos: i, name: e.name, rest_s: e.rest_s ?? 90, superset: e.superset, muscles: e.muscles,
+                                         sets: e.sets.map { GymSet(sid: nil, cid: newCid(), kind: $0.kind, weight: nil, reps: nil, done: false, prev: $0.prev) }))
+        }
+        session = GymSession(id: nil, wid: wid, name: template?.name ?? "Workout", status: "active", rev: 0,
+                             elapsed_s: 0, now: nil, rest: nil, exercises: exercises)
+        startedAt = Date(); UserDefaults.standard.set(startedAt, forKey: "gym.startedAt")
+        UIApplication.shared.isIdleTimerDisabled = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        push(["op": "workout.start", "wid": wid, "name": session!.name,
+              "exercises": exercises.map { e in ["pos": e.pos, "name": e.name, "rest_s": e.rest_s ?? 90, "superset": e.superset.map { $0 as Any } ?? NSNull(),
+                                                 "sets": e.sets.map { ["cid": $0.cid!, "kind": $0.kind] }] }], apply: false)
     }
 
     func toggle(_ set: GymSet, in ex: GymExercise) {
-        var op: [String: Any] = ["op": "set.update", "id": set.id, "done": !set.done]
+        var op = ref(set); op["op"] = "set.update"; op["done"] = !set.done
         if !set.done {
-            // ticking an empty set takes last time's values, as in Strong
-            if set.weight == nil, let w = set.prev?.weight { op["weight"] = w }
+            if set.weight == nil, let w = set.prev?.weight { op["weight"] = w }   // empty set takes last time's values
             if set.reps == nil, let r = set.prev?.reps { op["reps"] = r }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             startRest(seconds: ex.rest_s ?? 90)
@@ -171,58 +191,69 @@ final class GymStore: ObservableObject {
     }
 
     func setValue(_ set: GymSet, weight: Double?? = nil, reps: Double?? = nil) {
-        var op: [String: Any] = ["op": "set.update", "id": set.id]
+        var op = ref(set); op["op"] = "set.update"
         if let w = weight { op["weight"] = w.map { $0 as Any } ?? NSNull() }
         if let r = reps { op["reps"] = r.map { $0 as Any } ?? NSNull() }
         push(op)
     }
 
     func cycleKind(_ set: GymSet) {
-        let next = ["N": "W", "W": "D", "D": "F", "F": "N"][set.kind] ?? "N"
+        var op = ref(set); op["op"] = "set.update"
+        op["kind"] = ["N": "W", "W": "D", "D": "F", "F": "N"][set.kind] ?? "N"
         UISelectionFeedbackGenerator().selectionChanged()
-        push(["op": "set.update", "id": set.id, "kind": next])
+        push(op)
     }
 
-    func addSet(to ex: GymExercise) { push(["op": "set.add", "pos": ex.pos, "tmp": nextTemp()]) }
-    func removeSet(_ set: GymSet) { push(["op": "set.remove", "id": set.id]) }
-    func addExercise(_ name: String) { push(["op": "ex.add", "name": name, "sets": 3, "tmp": nextTemp()]) }
+    func addSet(to ex: GymExercise) { push(["op": "set.add", "pos": ex.pos, "cid": newCid()]) }
+    func removeSet(_ set: GymSet) { var op = ref(set); op["op"] = "set.remove"; push(op) }
+    func addExercise(_ name: String) {
+        let pos = (session?.exercises.map(\.pos).max() ?? -1) + 1
+        push(["op": "ex.add", "name": name, "pos": pos, "sets": 3, "cids": [newCid(), newCid(), newCid()]])
+    }
     func removeExercise(_ ex: GymExercise) { push(["op": "ex.remove", "pos": ex.pos]) }
     func move(_ ex: GymExercise, _ dir: Int) { push(["op": "ex.move", "pos": ex.pos, "dir": dir]) }
     func superset(_ ex: GymExercise) { push(["op": "ex.superset", "pos": ex.pos]) }
 
     func adjustRest(_ delta: Int) {
         guard let end = restEnd else { return }
-        restEnd = end.addingTimeInterval(TimeInterval(delta)); restTotal = max(1, restTotal + delta)
-        showRestActivity()
+        setRest(end.addingTimeInterval(TimeInterval(delta)), total: max(1, restTotal + delta))
         push(["op": "rest.adjust", "delta_s": delta])
     }
     func skipRest() { stopRest(); push(["op": "rest.skip"]) }
+    func restOver() { stopRest() }
 
-    func finish() async -> Bool {
-        if demo { return false }
-        await flush()
-        guard queue.isEmpty, let api = api else { error = "Finishing needs a connection. Your sets are safe on the phone."; return false }
-        do { _ = try await api.post("/finish"); adopt(nil); return true }
-        catch { self.error = (error as? AppError)?.errorDescription; return false }
-    }
-
-    func discard() async {
-        if demo { return }
-        queue.removeAll(); saveQueue()
-        try? await api?.post("/discard")
-        adopt(nil)
-    }
-
-    // MARK: ops
-
-    private func nextTemp() -> Int { tempId -= 1; return tempId }
-
-    private func push(_ op: [String: Any]) {
+    /// Finish: works offline too. The workout leaves the screen at once; the finish op waits in the queue.
+    func finish() {
         guard session != nil else { return }
+        push(["op": "workout.finish"], apply: false)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        notice = online ? "Workout saved." : "Workout saved on this iPhone. It uploads when you have a connection."
+        clearLocal()
+    }
+
+    func discard() {
+        guard session != nil else { return }
+        push(["op": "workout.discard"], apply: false)
+        clearLocal()
+    }
+
+    // MARK: ops + queue
+
+    private func newCid() -> String { seq += 1; UserDefaults.standard.set(seq, forKey: "gym.opseq"); return "\(device)-c\(seq)" }
+
+    private func ref(_ set: GymSet) -> [String: Any] {
+        if let c = set.cid { return ["cid": c] }
+        return ["id": set.sid ?? 0]
+    }
+
+    private func push(_ op: [String: Any], apply: Bool = true) {
+        guard let wid = session?.wid else { return }
         var op = op
-        opSeq += 1; UserDefaults.standard.set(opSeq, forKey: "gym.opseq")
-        op["op_id"] = "\(device)-\(opSeq)"
-        applyLocal(op)
+        seq += 1; UserDefaults.standard.set(seq, forKey: "gym.opseq")
+        op["op_id"] = "\(device)-\(seq)"
+        op["at"] = Int(Date().timeIntervalSince1970 * 1000)
+        op["_wid"] = wid
+        if apply { applyLocal(op) }
         queue.append(op); saveQueue(); saveSession()
         Task { await flush() }
     }
@@ -231,67 +262,59 @@ final class GymStore: ObservableObject {
         guard !sending, !queue.isEmpty, let api = api, !demo else { return }
         sending = true
         defer { sending = false }
-        let batch = queue
-        let send = batch.map { op -> [String: Any] in var o = op; o.removeValue(forKey: "tmp"); return o }
+        let wid = queue[0]["_wid"] as? String ?? ""
+        let batch = Array(queue.prefix { ($0["_wid"] as? String) == wid })     // one workout at a time, in order
+        let send = batch.map { op -> [String: Any] in var o = op; o.removeValue(forKey: "_wid"); return o }
         do {
-            let r = try await api.post("/ops", ["ops": send])
+            let r = try await api.post("/sync", ["wid": wid, "ops": send])
             queue.removeFirst(min(batch.count, queue.count)); saveQueue()
             online = true; retryDelay = 2; retryAt = .distantPast
-            guard let server = decode(r["session"]) else { return }
-            remapTempIds(server)
+            if let f = r["finished"] as? [String: Any], f["workout_id"] != nil, notice != nil { notice = "Workout saved." }
+            guard session?.wid == wid else { return }               // finished / discarded locally meanwhile
+            let server = decode(r["session"])
             let rejected = (r["rejected"] as? [Any])?.count ?? 0
-            if queue.isEmpty || rejected > 0 {
+            if queue.isEmpty || rejected > 0, let server = server {
                 adopt(server)
-                for op in queue { applyLocal(op) }             // keep what is still unsent on top
+                for op in queue where (op["_wid"] as? String) == wid { applyLocal(op) }
             }
-        } catch AppError.server(let code, _) where code == 404 {
-            queue.removeAll(); saveQueue(); adopt(nil)          // finished or discarded elsewhere
         } catch {
             online = false
             retryAt = Date().addingTimeInterval(retryDelay); retryDelay = min(30, retryDelay * 2)
         }
     }
 
-    /// Sets made on this phone have negative temporary ids until the server answers; match them by order
-    private func remapTempIds(_ server: GymSession) {
-        guard let local = session else { return }
-        var map: [Int: Int] = [:]
-        for se in server.exercises {
-            guard let le = local.exercises.first(where: { $0.pos == se.pos }) else { continue }
-            for (i, s) in le.sets.enumerated() where s.id < 0 && i < se.sets.count { map[s.id] = se.sets[i].id }
-        }
-        guard !map.isEmpty else { return }
-        for i in queue.indices { if let id = queue[i]["id"] as? Int, let n = map[id] { queue[i]["id"] = n } }
-        saveQueue()
-    }
-
-    /// The local reducer (same rules as app/gym.py apply_ops, the parts the phone needs at once)
+    /// Same rules as app/gym.py _apply_one (the parts the phone shows at once)
     private func applyLocal(_ op: [String: Any]) {
         guard var s = session else { return }
-        func findSet(_ id: Int) -> (Int, Int)? {
-            for (ei, e) in s.exercises.enumerated() { if let si = e.sets.firstIndex(where: { $0.id == id }) { return (ei, si) } }
+        func find() -> (Int, Int)? {
+            for (ei, e) in s.exercises.enumerated() {
+                if let si = e.sets.firstIndex(where: { (op["cid"] as? String).map { c in $0.cid == c } ?? ($0.sid == op["id"] as? Int) }) { return (ei, si) }
+            }
             return nil
         }
+        func num(_ k: String) -> Double? { op[k] as? Double ?? (op[k] as? Int).map(Double.init) }
         switch op["op"] as? String {
         case "set.update":
-            guard let id = op["id"] as? Int, let (ei, si) = findSet(id) else { break }
-            if op.keys.contains("weight") { s.exercises[ei].sets[si].weight = op["weight"] as? Double ?? (op["weight"] as? Int).map(Double.init) }
-            if op.keys.contains("reps") { s.exercises[ei].sets[si].reps = op["reps"] as? Double ?? (op["reps"] as? Int).map(Double.init) }
+            guard let (ei, si) = find() else { break }
+            if op.keys.contains("weight") { s.exercises[ei].sets[si].weight = num("weight") }
+            if op.keys.contains("reps") { s.exercises[ei].sets[si].reps = num("reps") }
             if let d = op["done"] as? Bool { s.exercises[ei].sets[si].done = d }
             if let k = op["kind"] as? String { s.exercises[ei].sets[si].kind = k }
         case "set.add":
             guard let pos = op["pos"] as? Int, let ei = s.exercises.firstIndex(where: { $0.pos == pos }) else { break }
-            s.exercises[ei].sets.append(GymSet(id: op["tmp"] as? Int ?? nextTemp(), kind: "N", weight: nil, reps: nil, done: false, prev: nil))
+            let prev = s.exercises[ei].sets.last?.prev
+            s.exercises[ei].sets.append(GymSet(sid: nil, cid: op["cid"] as? String, kind: "N", weight: nil, reps: nil, done: false, prev: prev))
         case "set.remove":
-            guard let id = op["id"] as? Int else { break }
-            for ei in s.exercises.indices { s.exercises[ei].sets.removeAll { $0.id == id } }
-            s.exercises.removeAll { $0.sets.isEmpty }
+            guard let (ei, si) = find() else { break }
+            s.exercises[ei].sets.remove(at: si)
+            if s.exercises[ei].sets.isEmpty { s.exercises.remove(at: ei) }
         case "ex.add":
-            let pos = (s.exercises.map(\.pos).max() ?? -1) + 1
-            let tmp = op["tmp"] as? Int ?? nextTemp()
-            let n = op["sets"] as? Int ?? 3
-            s.exercises.append(GymExercise(pos: pos, name: op["name"] as? String ?? "Exercise", rest_s: 90, superset: nil, muscles: [],
-                                           sets: (0..<n).map { GymSet(id: tmp - $0 * 1000, kind: "N", weight: nil, reps: nil, done: false, prev: nil) }))
+            let name = op["name"] as? String ?? "Exercise"
+            let last = pack.library.first { $0.name == name }?.last ?? []
+            let cids = op["cids"] as? [String] ?? []
+            s.exercises.append(GymExercise(pos: op["pos"] as? Int ?? s.exercises.count, name: name, rest_s: 90, superset: nil,
+                                           muscles: pack.library.first { $0.name == name }?.muscles,
+                                           sets: cids.enumerated().map { i, c in GymSet(sid: nil, cid: c, kind: "N", weight: nil, reps: nil, done: false, prev: i < last.count ? last[i] : last.last) }))
         case "ex.remove":
             if let pos = op["pos"] as? Int { s.exercises.removeAll { $0.pos == pos } }
         case "ex.move":
@@ -300,44 +323,53 @@ final class GymStore: ObservableObject {
             guard s.exercises.indices.contains(j) else { break }
             let a = s.exercises[i].pos; s.exercises[i].pos = s.exercises[j].pos; s.exercises[j].pos = a
             s.exercises.swapAt(i, j)
+        case "ex.superset":
+            guard let pos = op["pos"] as? Int, let i = s.exercises.firstIndex(where: { $0.pos == pos }), i + 1 < s.exercises.count else { break }
+            if let g = s.exercises[i].superset, g == s.exercises[i + 1].superset { s.exercises[i].superset = nil }
+            else {
+                let g = s.exercises[i].superset ?? s.exercises[i + 1].superset ?? ((s.exercises.compactMap(\.superset).max() ?? 0) + 1)
+                s.exercises[i].superset = g; s.exercises[i + 1].superset = g
+            }
         default: break
         }
         session = s
     }
 
     private func adopt(_ s: GymSession?) {
-        session = s
-        if let s = s {
-            if let e = s.elapsed_s { startedAt = Date().addingTimeInterval(-TimeInterval(e)) }
-            syncRest(s)
-            UIApplication.shared.isIdleTimerDisabled = true            // screen stays on during a workout
-        } else {
-            stopRest()
-            UIApplication.shared.isIdleTimerDisabled = false
+        guard let s = s else {
+            if session?.id != nil { clearLocal() }           // finished / discarded elsewhere (watch, web)
+            return
         }
+        session = s
+        if let e = s.elapsed_s { startedAt = Date().addingTimeInterval(-TimeInterval(e)); UserDefaults.standard.set(startedAt, forKey: "gym.startedAt") }
+        if let r = s.rest, let now = s.now, r.until > now {
+            setRest(Date().addingTimeInterval((r.until - now) / 1000), total: max(1, r.total))
+        } else if restEnd != nil && s.rest == nil && queue.isEmpty {
+            stopRest()
+        }
+        UIApplication.shared.isIdleTimerDisabled = true
         saveSession()
     }
 
-    // MARK: rest (server time -> this phone's clock; also on the lock screen)
-
-    private func syncRest(_ s: GymSession) {
-        if let r = s.rest, let now = s.now, r.until > now {
-            restEnd = Date().addingTimeInterval((r.until - now) / 1000); restTotal = max(1, r.total)
-            showRestActivity()
-        } else if restEnd != nil, s.rest == nil {
-            stopRest()
-        }
+    private func clearLocal() {
+        session = nil; stopRest()
+        UIApplication.shared.isIdleTimerDisabled = false
+        saveSession()
     }
-    private func startRest(seconds: Int) {
-        restTotal = seconds; restEnd = Date().addingTimeInterval(TimeInterval(seconds)); showRestActivity()
-    }
-    private func stopRest() { restEnd = nil; Rest.shared.stop() }
 
-    private func showRestActivity() {
-        guard let end = restEnd, let s = session else { return }
+    // MARK: rest (also on the lock screen)
+
+    private func startRest(seconds: Int) { setRest(Date().addingTimeInterval(TimeInterval(seconds)), total: seconds) }
+    private func setRest(_ end: Date, total: Int) {
+        restEnd = end; restTotal = total
+        UserDefaults.standard.set(end, forKey: "gym.restEnd"); UserDefaults.standard.set(total, forKey: "gym.restTotal")
+        guard let s = session else { return }
         let next = s.exercises.lazy.flatMap { e in e.sets.map { (e, $0) } }.first { !$0.1.done }
-        Rest.shared.update(["end": end.timeIntervalSince1970 * 1000, "total": restTotal, "workout": s.name,
-                            "done": "", "next": next.map { "\($0.0.name)  \(fmt($0.1.weight ?? $0.1.prev?.weight)) × \(fmt($0.1.reps ?? $0.1.prev?.reps))" } ?? "Last set done"])
+        Rest.shared.update(["end": end.timeIntervalSince1970 * 1000, "total": total, "workout": s.name, "done": "",
+                            "next": next.map { "\($0.0.name)  \(fmt($0.1.weight ?? $0.1.prev?.weight)) × \(fmt($0.1.reps ?? $0.1.prev?.reps))" } ?? "Last set done"])
+    }
+    private func stopRest() {
+        restEnd = nil; UserDefaults.standard.removeObject(forKey: "gym.restEnd"); Rest.shared.stop()
     }
 
     // MARK: persistence
@@ -347,15 +379,13 @@ final class GymStore: ObservableObject {
         return try? JSONDecoder().decode(GymSession.self, from: d)
     }
     private func saveSession() {
-        let url = Self.dir.appendingPathComponent("session.json")
-        if let s = session, let d = try? JSONEncoder().encode(s) { try? d.write(to: url, options: .atomic) }
-        else { try? FileManager.default.removeItem(at: url) }
+        if let s = session, let d = try? JSONEncoder().encode(s) { try? d.write(to: Self.file("session.json"), options: .atomic) }
+        else { try? FileManager.default.removeItem(at: Self.file("session.json")) }
     }
     private func saveQueue() {
-        if let d = try? JSONSerialization.data(withJSONObject: queue) { try? d.write(to: Self.dir.appendingPathComponent("queue.json"), options: .atomic) }
+        if let d = try? JSONSerialization.data(withJSONObject: queue) { try? d.write(to: Self.file("queue.json"), options: .atomic) }
     }
 
-    var pendingCount: Int { queue.count }
     var doneSets: Int { session?.exercises.reduce(0) { $0 + $1.sets.filter(\.done).count } ?? 0 }
     var volume: Double {
         session?.exercises.reduce(0) { t, e in t + e.sets.filter { $0.done && $0.kind != "W" }.reduce(0) { $0 + ($1.weight ?? 0) * ($1.reps ?? 0) } } ?? 0
@@ -365,22 +395,25 @@ final class GymStore: ObservableObject {
 
     private func loadDemo() {
         let args = ProcessInfo.processInfo.arguments
-        templates = [
-            GymTemplate(id: 1, name: "CT Día B", last: "2026-11-09", exercises: [.init(name: "Seated Overhead Press (Dumbbell)", sets: 3), .init(name: "One Leg Deadlift", sets: 3), .init(name: "Bulgarian Split Squat", sets: 3), .init(name: "Pull Up (Assisted)", sets: 3), .init(name: "Chest Dip (Assisted)", sets: 3)]),
-            GymTemplate(id: 2, name: "CT Día A2", last: "2026-11-07", exercises: [.init(name: "Bench Press (Dumbbell)", sets: 3), .init(name: "T Bar Row", sets: 3), .init(name: "Lateral Raise (Dumbbell)", sets: 4), .init(name: "Triceps Extension", sets: 3)]),
-        ]
-        library = ["Bench Press (Dumbbell)", "Squat (Barbell)", "Lat Pulldown (Cable)", "Leg Press", "Bicep Curl (Cable)"]
-        guard args.contains("-workout") else { return }
-        func set(_ id: Int, _ k: String, _ w: Double?, _ r: Double?, _ d: Bool, _ pw: Double, _ pr: Double) -> GymSet {
-            GymSet(id: id, kind: k, weight: w, reps: r, done: d, prev: .init(weight: pw, reps: pr))
+        func ex(_ n: String, _ sets: Int, _ w: Double, _ r: Double) -> GymPack.Template.Ex {
+            .init(name: n, rest_s: 90, superset: nil, muscles: nil, sets: (0..<sets).map { _ in .init(kind: "N", prev: .init(weight: w, reps: r)) })
         }
-        session = GymSession(id: 9, name: "CT Día B", status: "active", rev: 4, elapsed_s: 1260, now: nil, rest: nil, exercises: [
+        pack = GymPack(templates: [
+            .init(id: 1, name: "CT Día B", last: "2026-11-09", exercises: [ex("Seated Overhead Press (Dumbbell)", 3, 18, 9), ex("One Leg Deadlift", 3, 8, 12), ex("Bulgarian Split Squat", 3, 12, 12), ex("Pull Up (Assisted)", 3, 40, 8), ex("Chest Dip (Assisted)", 3, 40, 12)]),
+            .init(id: 2, name: "CT Día A2", last: "2026-11-07", exercises: [ex("Bench Press (Dumbbell)", 3, 20, 9), ex("T Bar Row", 3, 22.5, 10), ex("Lateral Raise (Dumbbell)", 4, 6, 15), ex("Triceps Extension", 3, 17.5, 15)]),
+        ], library: ["Bench Press (Dumbbell)", "Squat (Barbell)", "Lat Pulldown (Cable)", "Leg Press", "Bicep Curl (Cable)"].map { .init(name: $0, muscles: nil, last: []) })
+        if args.contains("-offline") { online = false; queue = [["op": "x"], ["op": "y"], ["op": "z"]] }
+        guard args.contains("-workout") else { return }
+        func set(_ c: String, _ k: String, _ w: Double?, _ r: Double?, _ d: Bool, _ pw: Double, _ pr: Double) -> GymSet {
+            GymSet(sid: nil, cid: c, kind: k, weight: w, reps: r, done: d, prev: .init(weight: pw, reps: pr))
+        }
+        session = GymSession(id: 9, wid: "demo", name: "CT Día B", status: "active", rev: 4, elapsed_s: 1260, now: nil, rest: nil, exercises: [
             GymExercise(pos: 0, name: "Seated Overhead Press (Dumbbell)", rest_s: 90, superset: nil, muscles: ["Shoulders", "Triceps"],
-                        sets: [set(1, "W", 12, 8, true, 12, 8), set(2, "N", 18, 9, true, 18, 9), set(3, "N", 18, 8, true, 18, 9), set(4, "N", nil, nil, false, 18, 8)]),
+                        sets: [set("a", "W", 12, 8, true, 12, 8), set("b", "N", 18, 9, true, 18, 9), set("c", "N", 18, 8, true, 18, 9), set("d", "N", nil, nil, false, 18, 8)]),
             GymExercise(pos: 1, name: "Pull Up (Assisted)", rest_s: 90, superset: 1, muscles: ["Back", "Biceps"],
-                        sets: [set(5, "N", 40, 8, true, 40, 8), set(6, "N", nil, nil, false, 40, 8), set(7, "N", nil, nil, false, 40, 7)]),
+                        sets: [set("e", "N", 40, 8, true, 40, 8), set("f", "N", nil, nil, false, 40, 8), set("g", "N", nil, nil, false, 40, 7)]),
             GymExercise(pos: 2, name: "Chest Dip (Assisted)", rest_s: 90, superset: 1, muscles: ["Chest", "Triceps"],
-                        sets: [set(8, "N", 40, 12, true, 40, 12), set(9, "N", nil, nil, false, 40, 11), set(10, "N", nil, nil, false, 40, 10)]),
+                        sets: [set("h", "N", 40, 12, true, 40, 12), set("i", "N", nil, nil, false, 40, 11), set("j", "N", nil, nil, false, 40, 10)]),
         ])
         startedAt = Date().addingTimeInterval(-1260)
         if args.contains("-rest") { restTotal = 90; restEnd = Date().addingTimeInterval(64) }

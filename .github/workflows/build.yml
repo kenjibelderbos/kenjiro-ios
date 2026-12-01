@@ -140,6 +140,7 @@ jobs:
           shot 2-start -demo
           shot 3-workout -demo -workout
           shot 4-rest -demo -workout -rest
+          shot 5-offline -demo -offline
       - uses: actions/upload-artifact@v4
         if: always()
         with:
