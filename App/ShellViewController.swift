@@ -1,12 +1,14 @@
 import UIKit
 import WebKit
 
-/// The whole UI is web: the bundled start/test page and app.kenjiro.eu. This class only hosts the web view
+/// The whole UI is web: the bundled pages (launch, offline, watch) and the site, loaded as kenjiro://app/…
+/// through SiteProxy so it keeps working without a connection. This class only hosts the web view
 /// and carries messages across the bridge:
 ///   JS  -> Swift: window.Native.call(cmd, args) returns a Promise
 ///   Swift -> JS : window.Native.on(name, fn) receives events (garmin.message, garmin.status, app.state, ...)
 final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, GarminEvents {
-    static let site = URL(string: "https://app.kenjiro.eu")!
+    static let site = SiteProxy.origin
+    private let proxy = SiteProxy()
     private var web: WKWebView!
     private var queued: [String] = []          // events before the page was ready
     private var pageReady = false
@@ -33,6 +35,7 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .default()
         cfg.allowsInlineMediaPlayback = true
+        cfg.setURLSchemeHandler(proxy, forURLScheme: SiteProxy.scheme)
         let ucc = WKUserContentController()
         ucc.addUserScript(WKUserScript(source: Self.bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         ucc.add(self, name: "native")
@@ -67,7 +70,7 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
 
     private func trusted(_ frame: WKFrameInfo) -> Bool {
         let o = frame.securityOrigin
-        return o.protocol == "file" || (o.protocol == "https" && o.host == Self.site.host)
+        return o.protocol == "file" || (o.protocol == SiteProxy.scheme && o.host == Self.site.host)
     }
 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -125,7 +128,11 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
-        if url.isFileURL || url.host == Self.site.host || url.scheme == "about" { return decisionHandler(.allow) }
+        if url.isFileURL || url.scheme == SiteProxy.scheme || url.scheme == "about" { return decisionHandler(.allow) }
+        if url.host == SiteProxy.server.host {           // an absolute link to our site: stay in the app
+            web.load(URLRequest(url: SiteProxy.toApp(url)))
+            return decisionHandler(.cancel)
+        }
         if action.targetFrame?.isMainFrame ?? true { UIApplication.shared.open(url) ; return decisionHandler(.cancel) }
         decisionHandler(.allow)                          // map tiles, fonts etc. in sub-frames
     }
@@ -137,12 +144,20 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
         let e = error as NSError
         if e.code == NSURLErrorCancelled { return }      // a newer navigation replaced this one
         let path = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
-            .flatMap { $0.host == Self.site.host ? $0.path : nil } ?? "/"
+            .flatMap { $0.scheme == SiteProxy.scheme ? $0.path : nil } ?? "/"
         showPage("offline", query: "url=" + (path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "/"))
     }
 
+    private var warmed = false
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageReady = true
+        // first page of the site loaded (so we are online and logged in): keep the gym ready for offline use
+        if !warmed, webView.url?.scheme == SiteProxy.scheme {
+            warmed = true
+            proxy.warm(["/", "/gym/", "/gym/history", "/gym/exercises", "/static/style.css", "/static/gym.js",
+                        "/gym/sw.js", "/static/gym.webmanifest"])
+        }
         queued.forEach(js)
         queued.removeAll()
     }
