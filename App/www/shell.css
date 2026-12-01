@@ -1,0 +1,29 @@
+/* Bundled pages of the iPhone shell. Same tokens as app/static/style.css on the site. */
+@font-face { font-family: "Yuji Boku"; src: url("brush.woff2") format("woff2"); font-display: block; }
+:root {
+  --paper: #ebdfc4; --dusk: #e8cda6; --paper-hi: #f3e9d3; --navy: #162633; --sumi: #1b1712;
+  --vermilion: #b23e28; --gold: #c9a043; --muted: #6b6858; --rule: rgba(27, 23, 18, .16); --field: #4c7a4a;
+  --serif: "Shippori Mincho", "Hiragino Mincho ProN", "Yu Mincho", serif;
+  --ui: -apple-system, system-ui, "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; }
+body {
+  min-height: 100vh; color: var(--navy); font: 16px/1.5 var(--ui);
+  background: linear-gradient(var(--paper) 55%, var(--dusk)); -webkit-user-select: none; user-select: none;
+}
+h1 { font: 700 2rem/1.15 var(--serif); margin: 0; }
+.label { font-size: .68rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+button {
+  font: 600 .74rem/1 var(--ui); letter-spacing: .12em; text-transform: uppercase; color: var(--sumi);
+  background: transparent; border: 1px solid var(--sumi); border-radius: 2px; padding: 14px 16px;
+}
+button.primary { background: var(--vermilion); border-color: var(--vermilion); color: var(--paper-hi); }
+button:active { opacity: .65; }
+.card { background: var(--paper-hi); border: 1px solid var(--rule); border-radius: 2px; }
+
+/* brand mark: 賢次郎 in the brush font + red seal (as the site's top bar) */
+.brand { display: inline-flex; align-items: center; gap: 10px; }
+.brand-kanji { font: 2.2rem/1 "Yuji Boku", serif; color: var(--sumi); }
+.brand-seal { width: 30px; height: 30px; display: grid; place-items: center; background: var(--vermilion);
+  color: var(--paper-hi); font: .95rem/1 "Yuji Boku", serif; border-radius: 2px; }

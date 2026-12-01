@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Watch</title>
+<link rel="stylesheet" href="shell.css">
+<style>
+  main { padding: calc(env(safe-area-inset-top) + 14px) 20px calc(40px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; }
+  .back { display: inline-block; font-size: .74rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase;
+          color: var(--muted); text-decoration: none; padding: 6px 0; margin-bottom: 10px; }
+  h1 { margin-bottom: 22px; }
+  .watch { padding: 20px; display: grid; gap: 14px; }
+  .watch-top { display: flex; align-items: center; gap: 14px; }
+  .face { width: 54px; height: 54px; border-radius: 50%; background: var(--sumi); display: grid; place-items: center; flex: none;
+          box-shadow: inset 0 0 0 3px #2b2620; }
+  .face i { width: 38px; height: 38px; border-radius: 50%; border: 3px solid var(--vermilion); border-right-color: #3a332a; transform: rotate(-30deg); }
+  .face.off i { border-color: #3a332a; }
+  .name { font: 700 1.25rem/1.2 var(--serif); }
+  .state { display: inline-flex; align-items: center; gap: 7px; font-size: .86rem; color: var(--muted); margin-top: 3px; }
+  .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .state.on { color: var(--field); } .state.on::before { background: var(--field); }
+  .state.bad { color: var(--vermilion); } .state.bad::before { background: var(--vermilion); }
+  dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; padding-top: 14px; border-top: 1px solid var(--rule); }
+  dt { font-size: .64rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+  .wide { width: 100%; margin-top: 4px; }
+
+  h2 { font: 700 1.1rem var(--serif); margin: 34px 0 6px; }
+  .hint { font-size: .86rem; color: var(--muted); margin: 0 0 14px; }
+  .tests { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .tests button { padding: 14px 10px; }
+  .toggle { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; padding: 12px 14px;
+            border: 1px solid var(--rule); border-radius: 2px; font-size: .9rem; }
+  .switch { width: 44px; height: 26px; border-radius: 13px; background: #d3c6a6; position: relative; transition: background .2s; flex: none; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--paper-hi); transition: transform .2s; }
+  .toggle.on .switch { background: var(--vermilion); } .toggle.on .switch::after { transform: translateX(18px); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); margin: 18px 0 0; padding: 14px 16px; gap: 6px; }
+  .stats b { display: block; font: 700 1.35rem/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+  .log-head { display: flex; justify-content: space-between; align-items: baseline; margin: 24px 0 8px; }
+  .log-head a { font-size: .7rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); text-decoration: none; margin-left: 16px; }
+  ol { list-style: none; margin: 0; padding: 0; font-size: .8rem; }
+  li { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+  li time { color: var(--muted); font-variant-numeric: tabular-nums; }
+  li.ok span { color: var(--field); } li.err span { color: var(--vermilion); }
+  li .bg { font-size: .62rem; letter-spacing: .1em; color: var(--gold); margin-left: 4px; }
+  .empty { color: var(--muted); font-size: .86rem; padding: 10px 0; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="#" onclick="history.length > 1 ? history.back() : Native.call('open', {path: '/gym/'}); return false">‹ Back</a>
+  <h1>Watch</h1>
+
+  <section class="card watch">
+    <div class="watch-top">
+      <div class="face off" id="face"><i></i></div>
+      <div>
+        <div class="name" id="name">No watch chosen</div>
+        <div class="state" id="state">Not connected</div>
+      </div>
+    </div>
+    <dl>
+      <div><dt>Gym app on watch</dt><dd id="app">—</dd></div>
+      <div><dt>Last message</dt><dd id="last">—</dd></div>
+    </dl>
+    <button class="primary wide" id="choose" onclick="choose()">Choose watch</button>
+  </section>
+
+  <h2>Link test</h2>
+  <p class="hint">Measures the Bluetooth link between this phone and the watch. Open the gym app on the watch first.</p>
+  <div class="tests">
+    <button onclick="pings(10)">Ping × 10</button>
+    <button onclick="sizes()">Size test</button>
+    <button onclick="burst()">Watch → phone</button>
+    <button onclick="refresh()">Refresh</button>
+    <div class="toggle" id="bg" onclick="bgTest()"><span>Ping every 15 s<br><small class="label" style="letter-spacing:.08em">lock the phone, check later</small></span><span class="switch"></span></div>
+  </div>
+  <div class="card stats">
+    <div><span class="label">Delivered</span><b id="s-ok">–</b></div>
+    <div><span class="label">Round trip</span><b id="s-rtt">–</b></div>
+    <div><span class="label">Largest</span><b id="s-max">–</b></div>
+  </div>
+
+  <div class="log-head"><span class="label">Log</span><span><a href="#" onclick="copyLog();return false">Copy</a><a href="#" onclick="clearLog();return false">Clear</a></span></div>
+  <ol id="log"></ol>
+</main>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const KEY = "ios2.log", STATS = "ios2.stats";
+  const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
+  const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  let lines = load(KEY, []), st = load(STATS, { sent: 0, ok: 0, rtts: [], max: 0 });
+  let n = 0, state = "active"; const sent = {};
+  const now = () => new Date().toTimeString().slice(0, 8);
+  const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+  function log(m, c = "") { lines.push({ t: now(), m, c, s: state }); lines = lines.slice(-300); save(KEY, lines); draw(); }
+  function draw() {
+    $("log").innerHTML = lines.length ? lines.slice().reverse().slice(0, 80).map(l =>
+      `<li class="${l.c}"><time>${l.t}</time><span>${esc(l.m)}${l.s === "background" ? '<span class="bg">BG</span>' : ""}</span></li>`).join("")
+      : '<li class="empty" style="display:block">Nothing yet.</li>';
+    const r = st.rtts.slice(-50), avg = r.length ? Math.round(r.reduce((a, b) => a + b, 0) / r.length) : null;
+    $("s-ok").textContent = st.sent ? `${st.ok}/${st.sent}` : "–";
+    $("s-rtt").textContent = avg ? `${avg} ms` : "–";
+    $("s-max").textContent = st.max ? `${st.max >= 1000 ? (st.max / 1000).toFixed(1) + " kB" : st.max + " B"}` : "–";
+  }
+  function clearLog() { lines = []; st = { sent: 0, ok: 0, rtts: [], max: 0 }; save(KEY, lines); save(STATS, st); draw(); }
+  function copyLog() { navigator.clipboard?.writeText(lines.map(l => `${l.t} ${l.s} ${l.m}`).join("\n")).then(() => log("Log copied")); }
+
+  function showInfo(i) {
+    if (!i) return;
+    const has = i.device && i.device.name !== undefined;
+    $("name").textContent = has ? i.device.name : "No watch chosen";
+    $("choose").textContent = has ? "Change watch" : "Choose watch";
+    $("choose").className = has ? "wide" : "primary wide";
+    if (i.status) setState(i.status);
+  }
+  function setState(s) {
+    const on = s === "connected";
+    $("state").textContent = on ? "Connected" : s.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+    $("state").className = "state " + (on ? "on" : "bad");
+    $("face").className = "face" + (on ? "" : " off");
+  }
+  async function choose() { log("Opening Garmin Connect"); await Native.call("garmin.select"); }
+  async function refresh() {
+    showInfo(await Native.call("garmin.info"));
+    const a = await Native.call("garmin.appStatus");
+    $("app").textContent = a.installed === true ? `Installed · v${a.version}` : a.installed === false ? "Not installed" : "Unknown";
+    log(`App on watch: ${a.installed === true ? "installed v" + a.version : a.installed === false ? "not installed" : a.reason}`, a.installed ? "ok" : "err");
+  }
+  async function send(data) {
+    const r = await Native.call("garmin.send", { data });
+    if (r.result !== "success") log(`Send failed: ${r.result.replace(/_/g, " ")}`, "err");
+    return r;
+  }
+  async function ping(p = "") {
+    const id = ++n; sent[id] = { t: performance.now(), len: p.length }; st.sent++; save(STATS, st); draw();
+    const r = await send({ t: "ping", n: id, p });
+    setTimeout(() => { if (sent[id]) { delete sent[id]; log(`Ping ${id}: no answer within 15 s`, "err"); } }, 15000);
+    return r;
+  }
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  async function pings(k) { log(`Ping × ${k}`); for (let i = 0; i < k; i++) { await ping(); await wait(300); } }
+  async function sizes() { log("Size test 100 B … 8 kB"); for (const s of [100, 500, 1000, 2000, 4000, 8000]) { await ping("x".repeat(s)); await wait(800); } }
+  async function burst() { log("Asking the watch for 5 messages"); await send({ t: "burst", k: 5 }); }
+  let bgTimer = 0;
+  function bgTest() {
+    const on = !$("bg").classList.contains("on");
+    $("bg").classList.toggle("on", on); clearInterval(bgTimer);
+    if (on) { log("Background test on"); bgTimer = setInterval(() => ping(), 15000); } else log("Background test off");
+  }
+
+  if (window.Native) {
+    Native.on("garmin.message", ({ data }) => {
+      $("last").textContent = now();
+      const s = data && data.t === "pong" && sent[data.n];
+      if (s) {
+        const rtt = Math.round(performance.now() - s.t); delete sent[data.n];
+        st.ok++; st.rtts.push(rtt); st.rtts = st.rtts.slice(-50); st.max = Math.max(st.max, s.len); save(STATS, st);
+        log(`Pong ${data.n}: ${rtt} ms${s.len ? ` · ${s.len} B` : ""}`, "ok");
+      } else if (data && data.t === "tick") log(`From watch: message ${data.i + 1}`, "ok");
+      else if (data && data.t === "hi") log("Watch app said hello", "ok");
+      else log(`From watch: ${JSON.stringify(data)}`, "ok");
+    });
+    Native.on("garmin.status", ({ status }) => { setState(status); log(`Link ${status.replace(/_/g, " ")}`, status === "connected" ? "ok" : "err"); });
+    Native.on("garmin.device", i => { showInfo(i); });
+    Native.on("garmin.devices", d => log(`Garmin Connect returned ${d.count} watch${d.count === 1 ? "" : "es"}`));
+    Native.on("garmin.error", d => log(d.reason, "err"));
+    Native.on("app.state", d => { state = d.state; log(d.state === "background" ? "App in background" : "App back in front"); });
+    refresh();
+  }
+  draw();
+</script>
+</body>
+</html>

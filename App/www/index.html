@@ -4,153 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Kenjiro</title>
+<link rel="stylesheet" href="shell.css">
 <style>
-  :root { --paper:#ebdfc4; --dusk:#e8cda6; --paper-hi:#f3e9d3; --navy:#162633; --sumi:#1b1712;
-          --vermilion:#b23e28; --gold:#c9a043; --muted:#6b6858; --rule:rgba(27,23,18,.18); --ok:#4c7a4a; }
-  * { box-sizing:border-box; }
-  html,body { margin:0; }
-  body { min-height:100vh; color:var(--navy); font:15px/1.45 -apple-system, system-ui, sans-serif;
-         background:linear-gradient(var(--paper) 55%, var(--dusk)); padding:calc(env(safe-area-inset-top) + 18px) 16px 40px; }
-  h1 { font-family:"Shippori Mincho", "Hiragino Mincho ProN", serif; font-weight:600; font-size:26px; margin:4px 0 2px; }
-  h2 { font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin:26px 0 8px; font-weight:600; }
-  .brand { display:flex; align-items:center; gap:10px; }
-  .seal { width:30px; height:30px; background:var(--vermilion); color:var(--paper-hi); border-radius:2px;
-          display:grid; place-items:center; font:700 15px "Hiragino Mincho ProN", serif; }
-  .sub { color:var(--muted); font-size:13px; }
-  .card { background:var(--paper-hi); border:1px solid var(--rule); border-radius:2px; padding:14px; }
-  button { font:600 12px/1 -apple-system, system-ui, sans-serif; letter-spacing:.1em; text-transform:uppercase;
-           border-radius:2px; padding:12px 14px; border:1px solid var(--sumi); background:transparent; color:var(--sumi); }
-  button.primary { background:var(--vermilion); border-color:var(--vermilion); color:var(--paper-hi); }
-  button:active { opacity:.7; }
-  .row { display:flex; flex-wrap:wrap; gap:8px; }
-  .big { width:100%; padding:16px; font-size:13px; }
-  dl { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin:0; font-size:14px; }
-  dt { color:var(--muted); font-size:11px; letter-spacing:.1em; text-transform:uppercase; align-self:center; }
-  dd { margin:0; font-variant-numeric:tabular-nums; }
-  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:6px; }
-  .dot.on { background:var(--ok); } .dot.bad { background:var(--vermilion); }
-  #log { font:12px/1.5 ui-monospace, Menlo, monospace; white-space:pre-wrap; max-height:46vh; overflow:auto; margin:0; }
-  .muted { color:var(--muted); }
-  .ok { color:var(--ok); } .err { color:var(--vermilion); }
-  label { font-size:13px; display:flex; gap:8px; align-items:center; }
+  /* Launch: the woodblock print above, the brand mark on cream below, a straight edge between them */
+  body { display: grid; grid-template-rows: 62vh 1fr; overflow: hidden; }
+  .print { background: url("landscape.webp") center 38% / cover no-repeat; border-bottom: 3px solid var(--sumi); }
+  .foot { display: grid; justify-items: center; align-content: center; gap: 22px; padding-bottom: env(safe-area-inset-bottom); }
+  .brand-kanji { font-size: 3rem; letter-spacing: .04em; }
+  .brand-seal { width: 40px; height: 40px; font-size: 1.25rem; }
+  .bar { width: 96px; height: 2px; background: var(--rule); overflow: hidden; }
+  .bar i { display: block; width: 40%; height: 100%; background: var(--vermilion); animation: slide 1.1s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  .brand, .bar { opacity: 0; animation: rise .5s ease-out .1s forwards; }
+  .bar { animation-delay: .35s; }
+  .bar i { animation: slide 1.1s ease-in-out infinite; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 </style>
 </head>
 <body>
-  <div class="brand"><div class="seal">賢</div><div><h1>Kenjiro</h1><div class="sub" id="ver">iPhone shell</div></div></div>
-
-  <h2>App</h2>
-  <button class="primary big" onclick="Native.call('open', {path: '/gym/'})">Open gym</button>
-  <div class="row" style="margin-top:8px">
-    <button onclick="Native.call('open', {path: '/'})">Dashboard</button>
-    <button onclick="Native.call('open', {path: '/routes/plan'})">Routes</button>
+  <div class="print" role="img" aria-label="Woodblock print"></div>
+  <div class="foot">
+    <div class="brand"><span class="brand-kanji">賢次郎</span><span class="brand-seal">賢</span></div>
+    <div class="bar"><i></i></div>
   </div>
-
-  <h2>Watch link · test</h2>
-  <div class="card">
-    <dl>
-      <dt>Watch</dt><dd id="dev">—</dd>
-      <dt>Link</dt><dd id="st"><span class="dot"></span>—</dd>
-      <dt>Watch app</dt><dd id="app">—</dd>
-      <dt>Last msg</dt><dd id="last">—</dd>
-    </dl>
-    <div class="row" style="margin-top:14px">
-      <button class="primary" onclick="select()">Choose watch</button>
-      <button onclick="refresh()">Status</button>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <button onclick="pings(10)">Ping × 10</button>
-      <button onclick="sizes()">Size test</button>
-      <button onclick="burst()">Watch → phone</button>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <label><input type="checkbox" id="bg" onchange="bgTest(this.checked)"> Ping every 15 s (lock the phone, check later)</label>
-    </div>
-  </div>
-
-  <h2>Log <button style="float:right;padding:4px 8px;font-size:10px" onclick="clearLog()">Clear</button>
-      <button style="float:right;padding:4px 8px;font-size:10px;margin-right:6px" onclick="copyLog()">Copy</button></h2>
-  <div class="card"><pre id="log"></pre></div>
-
 <script>
-  const $ = id => document.getElementById(id);
-  const LOG = "ios2.log";
-  let lines = []; try { lines = JSON.parse(localStorage.getItem(LOG)) || []; } catch (e) {}
-  let n = 0; const sent = {};
-  let state = "active";
-
-  function stamp() { const d = new Date(); return d.toTimeString().slice(0, 8); }
-  function log(msg, cls) {
-    lines.push({ t: stamp(), m: msg, c: cls || "" , s: state });
-    if (lines.length > 400) lines = lines.slice(-400);
-    try { localStorage.setItem(LOG, JSON.stringify(lines)); } catch (e) {}
-    draw();
-  }
-  function draw() {
-    $("log").innerHTML = lines.slice().reverse().map(l =>
-      `<span class="muted">${l.t}${l.s === "background" ? " bg" : ""}</span> <span class="${l.c}">${esc(l.m)}</span>`).join("\n");
-  }
-  function esc(s) { return String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
-  function clearLog() { lines = []; try { localStorage.removeItem(LOG); } catch (e) {} draw(); }
-  function copyLog() { navigator.clipboard?.writeText(lines.map(l => `${l.t} ${l.s} ${l.m}`).join("\n")).then(() => log("log copied")); }
-
-  if (!window.Native) {
-    document.body.insertAdjacentHTML("afterbegin", '<p class="err">Open this page in the Kenjiro iPhone app.</p>');
-  }
-
-  function showInfo(i) {
-    if (!i) return;
-    if (i.device === null) { $("dev").textContent = "none chosen"; return; }
-    if (i.device) $("dev").textContent = `${i.device.name} · ${i.device.model}`;
-    if (i.status) setStatus(i.status);
-  }
-  function setStatus(s) {
-    $("st").innerHTML = `<span class="dot ${s === "connected" ? "on" : "bad"}"></span>${esc(s.replaceAll("_", " "))}`;
-  }
-
-  async function select() { log("opening Garmin Connect…"); await Native.call("garmin.select"); }
-  async function refresh() {
-    showInfo(await Native.call("garmin.info"));
-    const a = await Native.call("garmin.appStatus");
-    $("app").textContent = a.installed === true ? `installed · v${a.version}` : a.installed === false ? "NOT installed" : `unknown (${a.reason})`;
-    log(`app status: ${JSON.stringify(a)}`, a.installed ? "ok" : "err");
-  }
-
-  async function send(data) {
-    const r = await Native.call("garmin.send", { data });
-    if (r.result !== "success") log(`send ${data.t} → ${r.result} (${r.ms} ms)`, "err");
-    return r;
-  }
-  async function ping(payload = "") {
-    const id = ++n; sent[id] = performance.now();
-    const r = await send({ t: "ping", n: id, p: payload });
-    if (r.result === "success") log(`ping ${id} (${payload.length} B) delivered in ${r.ms} ms`);
-    setTimeout(() => { if (sent[id]) { delete sent[id]; log(`ping ${id}: no pong within 15 s`, "err"); } }, 15000);
-  }
-  async function pings(k) { for (let i = 0; i < k; i++) { await ping(); await new Promise(r => setTimeout(r, 300)); } }
-  async function sizes() { for (const s of [100, 500, 1000, 2000, 4000, 8000]) { await ping("x".repeat(s)); await new Promise(r => setTimeout(r, 800)); } }
-  async function burst() { log("asking the watch for 5 messages"); await send({ t: "burst", k: 5 }); }
-
-  let bgTimer = 0;
-  function bgTest(on) { clearInterval(bgTimer); if (on) { log("background test on: ping every 15 s"); bgTimer = setInterval(() => ping(), 15000); } else log("background test off"); }
-
-  if (window.Native) {
-    Native.on("garmin.message", ({ data }) => {
-      $("last").textContent = stamp();
-      if (data && data.t === "pong" && sent[data.n]) {
-        const rtt = Math.round(performance.now() - sent[data.n]); delete sent[data.n];
-        log(`pong ${data.n}: round trip ${rtt} ms (watch got ${data.len} B)`, "ok");
-      } else log(`from watch: ${JSON.stringify(data)}`, "ok");
-    });
-    Native.on("garmin.status", ({ status }) => { setStatus(status); log(`link: ${status}`, status === "connected" ? "ok" : "err"); });
-    Native.on("garmin.device", i => { showInfo(i); log(`watch: ${JSON.stringify(i.device)}`); });
-    Native.on("garmin.devices", d => log(`Garmin Connect returned ${d.count} device(s): ${d.names.join(", ")}`));
-    Native.on("garmin.ready", () => log("watch ready"));
-    Native.on("garmin.error", d => log(d.reason, "err"));
-    Native.on("app.state", d => { state = d.state; log(`app ${d.state}`); });
-    Native.call("app.info").then(i => { $("ver").textContent = `iPhone shell ${i.version} (${i.build})`; state = i.state; });
-    refresh();
-  }
-  draw();
+  // Show the print for a moment, then open the site (the shell swaps in offline.html if that fails)
+  const go = () => window.Native && Native.call("open", { path: "/" });
+  Promise.all([document.fonts.ready, new Promise(r => setTimeout(r, 700))]).then(go);
 </script>
 </body>
 </html>

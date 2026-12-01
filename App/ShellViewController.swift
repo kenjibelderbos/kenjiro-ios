@@ -49,9 +49,18 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if let start = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
-            web.loadFileURL(start, allowingReadAccessTo: start.deletingLastPathComponent())
+        showPage("index")                                // launch screen with the print; it then opens the site
+    }
+
+    /// One of the bundled pages in www/ (index = launch, offline, watch)
+    private func showPage(_ name: String, query: String? = nil) {
+        guard let file = Bundle.main.url(forResource: name, withExtension: "html", subdirectory: "www") else { return }
+        var url = file
+        if let q = query, var c = URLComponents(url: file, resolvingAgainstBaseURL: false) {
+            c.query = q
+            url = c.url ?? file
         }
+        web.loadFileURL(url, allowingReadAccessTo: file.deletingLastPathComponent())
     }
 
     // MARK: JS -> Swift
@@ -80,9 +89,13 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
         case "open":                                     // go to a page on our site or back to the start page
             if let p = args["path"] as? String, let u = URL(string: p, relativeTo: Self.site) {
                 web.load(URLRequest(url: u))
-            } else if let start = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
-                web.loadFileURL(start, allowingReadAccessTo: start.deletingLastPathComponent())
+            } else {
+                showPage("index")
             }
+            reply(["ok": true])
+        case "page":
+            let name = args["name"] as? String ?? "index"
+            if ["index", "offline", "watch"].contains(name) { showPage(name) }
             reply(["ok": true])
         default: reply(["error": "unknown command \(cmd)"])
         }
@@ -118,6 +131,15 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { pageReady = false }
+
+    // The site did not load (no network, server down): show the bundled offline page with a retry
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let e = error as NSError
+        if e.code == NSURLErrorCancelled { return }      // a newer navigation replaced this one
+        let path = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+            .flatMap { $0.host == Self.site.host ? $0.path : nil } ?? "/"
+        showPage("offline", query: "url=" + (path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "/"))
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageReady = true
