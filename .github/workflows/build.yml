@@ -9,9 +9,11 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - name: Use the newest Xcode 26 (App Store Connect requires the iOS 26 SDK)
+      - name: Use the newest Xcode (27 when the runner has it; App Store Connect wants the newest SDK)
         run: |
-          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          ls -d /Applications/Xcode_*.app
+          X=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$X" ] && X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           xcodebuild -version
       - name: Generate Xcode project
@@ -66,10 +68,12 @@ jobs:
           else echo "::notice::No App Store Connect key in the secrets yet - TestFlight upload skipped"; fi
       - uses: actions/checkout@v4
         if: steps.chk.outputs.go
-      - name: Use the newest Xcode 26 (App Store Connect requires the iOS 26 SDK)
+      - name: Use the newest Xcode (27 when the runner has it; App Store Connect wants the newest SDK)
         if: steps.chk.outputs.go
         run: |
-          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          ls -d /Applications/Xcode_*.app
+          X=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$X" ] && X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           xcodebuild -version
       - name: Generate Xcode project
