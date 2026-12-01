@@ -48,6 +48,7 @@ targets:
         UIViewControllerBasedStatusBarAppearance: false
         UIBackgroundModes: [bluetooth-central]
         NSSupportsLiveActivities: true
+        ITSAppUsesNonExemptEncryption: false       # only standard HTTPS: skips the export question per build
         NSBluetoothAlwaysUsageDescription: Talks to your Garmin watch during a workout.
         NSBluetoothPeripheralUsageDescription: Talks to your Garmin watch during a workout.
         LSApplicationQueriesSchemes: [gcm-ciq]
