@@ -84,7 +84,7 @@ final class OfflineCache {
 
     /// Same-site stylesheets and scripts referenced by a page (`/static/...`)
     static func assets(in html: String) -> [String] {
-        let pattern = #"(?:href|src)="(/static/[^"#?]+(?:\?[^"#]*)?)""#
+        let pattern = ##"(?:href|src)="(/static/[^"#?]+(?:\?[^"#]*)?)""##
         guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
         let ns = html as NSString
         var out: [String] = []
