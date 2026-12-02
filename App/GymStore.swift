@@ -89,7 +89,8 @@ final class GymStore: ObservableObject {
     var watchMapWid: String?
     var watchRev = 0
     var watchSeen: Date?
-    var watchOpIds: [String] = []
+    var watchInst: Int?           // the watch app install that talks to us, and the last op of it we applied
+    var watchAck = 0
     private var beat = 0
     private var sending = false
     private var retryAt = Date.distantPast
@@ -112,6 +113,7 @@ final class GymStore: ObservableObject {
 
     init() {
         if demo { loadDemo(); return }
+        loadWatchLink()
         if let d = try? Data(contentsOf: Self.file("session.json")), let s = try? JSONDecoder().decode(GymSession.self, from: d) {
             session = s
             if let t = UserDefaults.standard.object(forKey: "gym.startedAt") as? Date { startedAt = t }
@@ -151,7 +153,7 @@ final class GymStore: ObservableObject {
     private func heartbeat() async {
         beat += 1
         guard beat % 2 == 0, Garmin.shared.device != nil else { return }
-        Garmin.shared.send(["t": "hb"]) { _ in }
+        Garmin.shared.heartbeat()
     }
 
     private func tick() async {
@@ -243,17 +245,20 @@ final class GymStore: ObservableObject {
     /// Finish: works offline too. The workout leaves the screen at once; the finish op waits in the queue.
     func finish() {
         guard session != nil else { return }
+        if doneSets == 0 { discard(); return }             // nothing done = nothing to keep (the server agrees)
+        let wid = session?.wid
         push(["op": "workout.finish"], apply: false)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         notice = online ? "Workout saved." : "Workout saved on this iPhone. It uploads when you have a connection."
-        Garmin.shared.send(["t": "saved"]) { _ in }        // the watch saves its Garmin recording
+        Garmin.shared.post(["t": "saved", "wid": wid.map { $0 as Any } ?? NSNull()])   // the watch saves its Garmin recording
         clearLocal()
     }
 
     func discard() {
         guard session != nil else { return }
+        let wid = session?.wid
         push(["op": "workout.discard"], apply: false)
-        Garmin.shared.send(["t": "discarded"]) { _ in }
+        Garmin.shared.post(["t": "discarded", "wid": wid.map { $0 as Any } ?? NSNull()])
         clearLocal()
     }
 
@@ -262,6 +267,11 @@ final class GymStore: ObservableObject {
     func newSetCid() -> String { newCid() }
     func watchStartRest(_ seconds: Int) { startRest(seconds: seconds) }
     func pushFromWatch(_ op: [String: Any]) { push(op) }
+    func watchRest(skip: Bool, delta: Int) {
+        if skip { stopRest(); return }
+        guard let end = restEnd else { return }
+        setRest(end.addingTimeInterval(TimeInterval(delta)), total: max(1, restTotal + delta))
+    }
 
     private func newCid() -> String { seq += 1; UserDefaults.standard.set(seq, forKey: "gym.opseq"); return "\(device)-c\(seq)" }
 

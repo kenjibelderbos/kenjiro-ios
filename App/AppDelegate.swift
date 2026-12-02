@@ -14,10 +14,10 @@ struct KenjiroApp: App {
                 .environmentObject(account)
                 .environmentObject(gym)
                 .onOpenURL { url in _ = Garmin.shared.handle(url: url) }   // Garmin Connect returns here
-                .onAppear { EventHub.shared.gym = gym }                    // watch messages -> the workout
+                .onAppear { EventHub.shared.gym = gym; gym.appear() }      // watch messages -> the workout
         }
         .onChange(of: phase) { p in
-            if p == .active { Rest.shared.tidy() }
+            if p == .active { Rest.shared.tidy(); gym.appear() }       // sync + watch heartbeat, whatever tab is open
             EventHub.shared.emit("app.state", ["state": p == .background ? "background" : "active"])
         }
     }
@@ -54,9 +54,25 @@ final class EventHub: GarminEvents {
         for v in views.allObjects { v.emit(name, data) }
         if name == "garmin.message" {
             let msg = data["data"]
-            Task { @MainActor in self.gym?.watchMessage(msg) }
+            // the watch can wake us in the background (Bluetooth): finish answering it before iOS suspends us
+            Task { @MainActor in
+                let bg = BackgroundTime()
+                self.gym?.watchMessage(msg)
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                bg.end()
+            }
         } else if name == "garmin.status" || name == "garmin.device" {
             Task { @MainActor in self.gym?.sendWatchState() }
         }
+    }
+}
+
+/// A few seconds of background time
+@MainActor final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init() { id = UIApplication.shared.beginBackgroundTask { [weak self] in Task { @MainActor in self?.end() } } }
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id); id = .invalid
     }
 }

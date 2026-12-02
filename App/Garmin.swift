@@ -90,6 +90,52 @@ final class Garmin: NSObject, IQDeviceEventDelegate, IQAppMessageDelegate, IQUIO
         })
     }
 
+    // MARK: outbox for the workout link — one message in flight (parallel sends pile up over Bluetooth and
+    // arrive late, an old state after a new one). Control messages go in order and are retried; of the state
+    // only the newest waits; the heartbeat only goes when the line has been quiet.
+
+    private var inFlight = false
+    private var controls: [(msg: [String: Any], tries: Int)] = []
+    private var pendingState: [String: Any]?
+    private var lastSent = Date.distantPast
+    private var flightId = 0
+
+    func post(_ msg: [String: Any]) { onMain { self.controls.append((msg, 0)); self.pump() } }
+    func postState(_ msg: [String: Any]) { onMain { self.pendingState = msg; self.pump() } }
+    func heartbeat() {
+        onMain {
+            guard !self.inFlight, self.controls.isEmpty, self.pendingState == nil,
+                  Date().timeIntervalSince(self.lastSent) > 4 else { return }
+            self.controls.append((["t": "hb"], 2)); self.pump()
+        }
+    }
+
+    private func onMain(_ f: @escaping () -> Void) { Thread.isMainThread ? f() : DispatchQueue.main.async(execute: f) }
+
+    private func pump() {
+        guard !inFlight, let a = app else { return }
+        let msg: [String: Any], tries: Int, isState: Bool
+        if !controls.isEmpty { let c = controls.removeFirst(); msg = c.msg; tries = c.tries; isState = false }
+        else if let s = pendingState { msg = s; tries = 0; pendingState = nil; isState = true }
+        else { return }
+        inFlight = true; flightId += 1
+        let id = flightId
+        lastSent = Date()
+        let done: (Bool) -> Void = { [weak self] ok in
+            guard let self = self, self.inFlight, self.flightId == id else { return }
+            self.inFlight = false
+            if !ok {
+                // a lost state is not resent: the watch asks again (hi every 5 s) and gets the newest one
+                if !isState && tries < 2 { self.controls.insert((msg, tries + 1), at: 0) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.pump() }
+            } else { self.pump() }
+        }
+        ciq.sendMessage(msg, to: a, progress: { _, _ in }, completion: { r in
+            DispatchQueue.main.async { done(r.rawValue == 0) }
+        })
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { done(false) }   // a lost callback never blocks the line
+    }
+
     private static func name(_ names: [String], _ raw: Int) -> String {
         raw >= 0 && raw < names.count ? names[raw] : "code_\(raw)"
     }

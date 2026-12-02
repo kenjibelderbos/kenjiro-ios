@@ -13,7 +13,6 @@ struct GymTab: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .onAppear { store.appear() }
-        .onDisappear { store.disappear() }
         .alert("Gym", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(store.error ?? "") }
