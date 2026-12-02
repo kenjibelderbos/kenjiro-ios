@@ -62,6 +62,8 @@ jobs:
       TEAM: ${{ secrets.APPLE_TEAM_ID }}
       DIST_P12: ${{ secrets.DIST_P12 }}
       DIST_P12_PASSWORD: ${{ secrets.DIST_P12_PASSWORD }}
+      PP_APP: ${{ secrets.PP_APP }}
+      PP_REST: ${{ secrets.PP_REST }}
     steps:
       - name: Key present?
         id: chk
@@ -94,13 +96,16 @@ jobs:
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/dist.p12"
           security find-identity -v -p codesigning "$KC"
+          P="$HOME/Library/MobileDevice/Provisioning Profiles"; mkdir -p "$P"
+          printf '%s' "$PP_APP" | base64 --decode > "$P/kenjiro-app.mobileprovision"
+          printf '%s' "$PP_REST" | base64 --decode > "$P/kenjiro-rest.mobileprovision"
       - name: Archive (signed)
         if: steps.chk.outputs.go
         run: |
           set -o pipefail
           KEY="$RUNNER_TEMP/AuthKey.p8"; printf '%s\n' "$ASC_KEY_P8" > "$KEY"
           AUTH="-allowProvisioningUpdates -authenticationKeyPath $KEY -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
-          xcodebuild -project Kenjiro.xcodeproj -scheme Kenjiro -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Kenjiro.xcarchive" archive CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Distribution" DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION=${{ github.run_number }} $AUTH 2>&1 | tee archive.log | grep -E "error:|\*\* ARCHIVE"
+          xcodebuild -project Kenjiro.xcodeproj -scheme Kenjiro -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Kenjiro.xcarchive" archive CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" PP_APP_NAME="Kenjiro AppStore" PP_REST_NAME="Kenjiro Rest AppStore" DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION=${{ github.run_number }} $AUTH 2>&1 | tee archive.log | grep -E "error:|\*\* ARCHIVE"
       - name: Upload to TestFlight
         if: steps.chk.outputs.go
         run: |
@@ -113,7 +118,12 @@ jobs:
             <key>method</key><string>app-store-connect</string>
             <key>destination</key><string>upload</string>
             <key>teamID</key><string>$TEAM</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict>
+              <key>eu.kenjiro.app</key><string>Kenjiro AppStore</string>
+              <key>eu.kenjiro.app.rest</key><string>Kenjiro Rest AppStore</string>
+            </dict>
             <key>uploadSymbols</key><false/>
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
