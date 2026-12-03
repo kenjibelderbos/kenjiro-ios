@@ -141,17 +141,27 @@ extension GymStore {
                 watchStartRest(ex.rest_s ?? 90)                // a tick on the wrist starts the rest here too
             }
         }
+        let tmp = op.removeValue(forKey: "tmp")              // the watch already shows the new set(s) under these numbers
         switch op["op"] as? String {
-        case "set.add": op["cid"] = newSetCid()
+        case "set.add":
+            let c = newSetCid(); op["cid"] = c
+            if let t = tmp as? Int { adoptWatchId(t, for: c) }
         case "ex.add":
             op["pos"] = (session?.exercises.map(\.pos).max() ?? -1) + 1
-            let n = max(1, min(10, op["sets"] as? Int ?? 3))
-            op["cids"] = (0..<n).map { _ in newSetCid() }
+            let ts = tmp as? [Int] ?? []
+            let n = ts.isEmpty ? max(1, min(10, op["sets"] as? Int ?? 3)) : ts.count
+            let cids = (0..<n).map { _ in newSetCid() }
+            op["cids"] = cids; op["sets"] = n
+            for (t, c) in zip(ts, cids) { adoptWatchId(t, for: c) }
         case "rest.skip": watchRest(skip: true, delta: 0)     // otherwise our next state would bring it back
         case "rest.adjust": watchRest(skip: false, delta: op["delta_s"] as? Int ?? 0)
         default: break
         }
         pushFromWatch(op)
+    }
+
+    private func adoptWatchId(_ n: Int, for cid: String) {
+        watchIds[cid] = n; watchCids[n] = cid; saveWatchLink()
     }
 
     private func findSet(_ setId: String) -> (GymExercise, GymSet)? {
