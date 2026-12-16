@@ -17,7 +17,7 @@ struct KenjiroApp: App {
                 .onAppear { EventHub.shared.gym = gym; gym.appear() }      // watch messages -> the workout
         }
         .onChange(of: phase) { p in
-            if p == .active { Rest.shared.tidy(); gym.appear() }       // sync + watch heartbeat, whatever tab is open
+            if p == .active { Rest.shared.tidy(); gym.appear(); Task { await Habits.shared.appear() } }   // sync + watch heartbeat, whatever tab is open
             EventHub.shared.emit("app.state", ["state": p == .background ? "background" : "active"])
         }
     }
@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         Garmin.shared.start(events: EventHub.shared)
+        Habits.shared.start()
         // native chrome in the house colours
         let tab = UITabBarAppearance()
         tab.configureWithOpaqueBackground()

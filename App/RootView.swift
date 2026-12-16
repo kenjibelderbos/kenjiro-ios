@@ -5,6 +5,7 @@ import WebKit
 struct RootView: View {
     @EnvironmentObject var account: Account
     @State private var tab: Tab = Self.initialTab
+    @ObservedObject private var habits = Habits.shared
     enum Tab: Hashable { case week, gym, map, routes }
 
     static var initialTab: Tab {
@@ -25,6 +26,8 @@ struct RootView: View {
                 WebTab(path: "/routes/plan").tabItem { Label("Routes", systemImage: "point.topleft.down.curvedto.point.bottomright.up") }.tag(Tab.routes)
             }
             .tint(Ink.vermilion)
+            .onAppear { if habits.openWeek > 0 { tab = .week }; Task { await habits.appear() } }   // also right after logging in
+            .onChange(of: habits.openWeek) { _ in tab = .week }                                   // tapped the reminder
         } else {
             LoginView()
         }

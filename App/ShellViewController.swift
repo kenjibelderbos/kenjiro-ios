@@ -140,6 +140,15 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
         case "garmin.send": Garmin.shared.send(args["data"] ?? NSNull(), reply)
         case "rest.update": Rest.shared.update(args); reply(["ok": true])
         case "rest.stop": Rest.shared.stop(); reply(["ok": true])
+        case "habit.set":                                // creatine on the Week page: saved here first, works offline
+            guard let day = args["day"] as? String, let done = args["done"] as? Bool else { return reply(["error": "bad habit"]) }
+            haptic.impactOccurred()
+            Task { @MainActor in
+                let r = await Habits.shared.set(day, done)
+                var answer: [String: Any] = r ?? [:]         // days, streak, label (empty when offline)
+                answer["ok"] = true
+                reply(answer)
+            }
         case "haptic":                                   // light = a tap, success = set done
             if (args["kind"] as? String) == "success" { success.notificationOccurred(.success) } else { haptic.impactOccurred() }
             reply(["ok": true])
