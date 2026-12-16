@@ -229,7 +229,7 @@ struct SetRow: View {
     let ex: GymExercise
     let set: GymSet
     let label: String
-    private var firstLeg: Bool { set.half == true && !set.done }
+    private var firstLeg: Bool { self.set.half == true && !self.set.done }
 
     var body: some View {
         HStack(spacing: 0) {
