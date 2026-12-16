@@ -11,16 +11,18 @@ struct GymSet: Codable, Identifiable, Equatable {
     var weight: Double?
     var reps: Double?
     var done: Bool
+    var half: Bool?             // one-leg lift: first leg done, the set is done after the second
     var prev: Prev?
     struct Prev: Codable, Equatable { var weight: Double?; var reps: Double? }
     var id: String { cid ?? "s\(sid ?? 0)" }
-    enum CodingKeys: String, CodingKey { case sid = "id", cid, kind, weight, reps, done, prev }
+    enum CodingKeys: String, CodingKey { case sid = "id", cid, kind, weight, reps, done, half, prev }
 }
 
 struct GymExercise: Codable, Identifiable, Equatable {
     var pos: Int
     var name: String
     var rest_s: Int?
+    var sides: Int?             // 2 = one leg at a time: tick twice, rest after each
     var superset: Int?
     var muscles: [String]?
     var sets: [GymSet]
@@ -49,10 +51,10 @@ struct GymPack: Codable {
         var name: String
         var last: String?
         var exercises: [Ex]
-        struct Ex: Codable { var name: String; var rest_s: Int?; var superset: Int?; var muscles: [String]?; var sets: [S] }
+        struct Ex: Codable { var name: String; var rest_s: Int?; var sides: Int?; var superset: Int?; var muscles: [String]?; var sets: [S] }
         struct S: Codable { var kind: String; var prev: GymSet.Prev? }
     }
-    struct LibraryItem: Codable { var name: String; var muscles: [String]?; var last: [GymSet.Prev] }
+    struct LibraryItem: Codable { var name: String; var rest_s: Int?; var sides: Int?; var muscles: [String]?; var last: [GymSet.Prev] }
 }
 
 /// Number formatting as on the web: 12, 12.5, never 12.0
@@ -70,7 +72,7 @@ func fmt(_ v: Double?) -> String {
 /// changes reach us through the server for now (Bluetooth link next).
 @MainActor
 final class GymStore: ObservableObject {
-    @Published private(set) var session: GymSession? { didSet { watchRev += 1; sendWatchState() } }
+    @Published private(set) var session: GymSession? { didSet { sendWatchState() } }
     @Published private(set) var pack = GymPack(templates: [], library: [])
     @Published private(set) var online = true
     @Published private(set) var restEnd: Date?
@@ -87,12 +89,19 @@ final class GymStore: ObservableObject {
     var watchCids: [Int: String] = [:]
     var nextWatchId = 1
     var watchMapWid: String?
-    var watchRev = 0
+    var watchRev = Int.random(in: 1...1_000_000) * 1000      // never the same as before a restart of this app
+    var watchNow: WatchView?                                 // what `watchRev` stands for
+    var watchHas: (view: WatchView, rev: Int)?               // what the watch got last
+    var watchAnswerDue = false
+    var watchAckSent = -1
+    var watchProtocol = 3                                    // the watch app says which one it speaks (hi "v")
+    var watchEcho: (c: Int, rc: Int)?                        // its last time stamp + when we got it: goes back once
     var watchSeen: Date?
     var watchInst: Int?           // the watch app install that talks to us, and the last op of it we applied
     var watchAck = 0
     private var beat = 0
     private var sending = false
+    private var restOverAt: Date?        // end of the rest that ran out last
     private var retryAt = Date.distantPast
     private var retryDelay: TimeInterval = 2
     private var pollTask: Task<Void, Never>?
@@ -153,7 +162,7 @@ final class GymStore: ObservableObject {
     private func heartbeat() async {
         beat += 1
         guard beat % 2 == 0, Garmin.shared.device != nil else { return }
-        Garmin.shared.heartbeat()
+        if Garmin.shared.quiet { sendWatchState(answer: true) }
     }
 
     private func tick() async {
@@ -164,16 +173,18 @@ final class GymStore: ObservableObject {
     private func poll() async {
         guard let api = api, queue.isEmpty, !sending else { return }
         let path = session?.id != nil ? "/session?rev=\(session!.rev)" : "/session"
+        let before = seq, asked = Date()
         do {
             let r = try await api.get(path)
             online = true
+            guard seq == before, queue.isEmpty, !sending else { return }    // something was tapped meanwhile: this answer is old
             if r["unchanged"] as? Bool == true { return }
             let server = decode(r["session"])
             if let mine = session, server?.wid != mine.wid {
                 // ours is not on the server yet (made offline) and the server has none or another: keep ours
                 if server == nil || mine.id == nil { return }
             }
-            adopt(server)
+            adopt(server, age: Date().timeIntervalSince(asked) / 2)
         } catch { online = false }
     }
 
@@ -184,7 +195,7 @@ final class GymStore: ObservableObject {
         let wid = "\(device)-\(UUID().uuidString.prefix(8).lowercased())"
         var exercises: [GymExercise] = []
         for (i, e) in (template?.exercises ?? []).enumerated() {
-            exercises.append(GymExercise(pos: i, name: e.name, rest_s: e.rest_s ?? 90, superset: e.superset, muscles: e.muscles,
+            exercises.append(GymExercise(pos: i, name: e.name, rest_s: e.rest_s ?? 90, sides: e.sides, superset: e.superset, muscles: e.muscles,
                                          sets: e.sets.map { GymSet(sid: nil, cid: newCid(), kind: $0.kind, weight: nil, reps: nil, done: false, prev: $0.prev) }))
         }
         session = GymSession(id: nil, wid: wid, name: template?.name ?? "Workout", status: "active", rev: 0,
@@ -198,7 +209,8 @@ final class GymStore: ObservableObject {
     }
 
     func toggle(_ set: GymSet, in ex: GymExercise) {
-        var op = ref(set); op["op"] = "set.update"; op["done"] = !set.done
+        var op = ref(set); op["op"] = "set.update"
+        if !set.done, ex.sides == 2, set.half != true { op["half"] = true } else { op["done"] = !set.done }   // one-leg lift: two ticks
         if !set.done {
             if set.weight == nil, let w = set.prev?.weight { op["weight"] = w }   // empty set takes last time's values
             if set.reps == nil, let r = set.prev?.reps { op["reps"] = r }
@@ -240,7 +252,7 @@ final class GymStore: ObservableObject {
         push(["op": "rest.adjust", "delta_s": delta])
     }
     func skipRest() { stopRest(); push(["op": "rest.skip"]) }
-    func restOver() { stopRest() }
+    func restOver() { restOverAt = restEnd; stopRest() }
 
     /// Finish: works offline too. The workout leaves the screen at once; the finish op waits in the queue.
     func finish() {
@@ -265,8 +277,11 @@ final class GymStore: ObservableObject {
     // MARK: ops + queue
 
     func newSetCid() -> String { newCid() }
-    func watchStartRest(_ seconds: Int) { startRest(seconds: seconds) }
-    func pushFromWatch(_ op: [String: Any]) { push(op) }
+    func watchStartRest(_ seconds: Int, at: Date) {
+        let end = at.addingTimeInterval(TimeInterval(seconds))
+        if end > Date() { setRest(end, total: seconds) }
+    }
+    func pushFromWatch(_ op: [String: Any], at: Date) { push(op, at: at) }
     func watchRest(skip: Bool, delta: Int) {
         if skip { stopRest(); return }
         guard let end = restEnd else { return }
@@ -280,12 +295,12 @@ final class GymStore: ObservableObject {
         return ["id": set.sid ?? 0]
     }
 
-    private func push(_ op: [String: Any], apply: Bool = true) {
+    private func push(_ op: [String: Any], apply: Bool = true, at: Date = Date()) {
         guard let wid = session?.wid else { return }
         var op = op
         seq += 1; UserDefaults.standard.set(seq, forKey: "gym.opseq")
         op["op_id"] = "\(device)-\(seq)"
-        op["at"] = Int(Date().timeIntervalSince1970 * 1000)
+        op["at"] = Int(at.timeIntervalSince1970 * 1000)
         op["_wid"] = wid
         if apply { applyLocal(op) }
         queue.append(op); saveQueue(); saveSession()
@@ -299,6 +314,7 @@ final class GymStore: ObservableObject {
         let wid = queue[0]["_wid"] as? String ?? ""
         let batch = Array(queue.prefix { ($0["_wid"] as? String) == wid })     // one workout at a time, in order
         let send = batch.map { op -> [String: Any] in var o = op; o.removeValue(forKey: "_wid"); return o }
+        let asked = Date()
         do {
             let r = try await api.post("/sync", ["wid": wid, "ops": send])
             queue.removeFirst(min(batch.count, queue.count)); saveQueue()
@@ -308,7 +324,7 @@ final class GymStore: ObservableObject {
             let server = decode(r["session"])
             let rejected = (r["rejected"] as? [Any])?.count ?? 0
             if queue.isEmpty || rejected > 0, let server = server {
-                adopt(server)
+                adopt(server, age: Date().timeIntervalSince(asked) / 2)
                 for op in queue where (op["_wid"] as? String) == wid { applyLocal(op) }
             }
         } catch {
@@ -333,7 +349,11 @@ final class GymStore: ObservableObject {
             guard let (ei, si) = find() else { break }
             if op.keys.contains("weight") { s.exercises[ei].sets[si].weight = num("weight") }
             if op.keys.contains("reps") { s.exercises[ei].sets[si].reps = num("reps") }
-            if let d = op["done"] as? Bool { s.exercises[ei].sets[si].done = d }
+            if let h = op["half"] as? Bool { s.exercises[ei].sets[si].half = h }
+            if let d = op["done"] as? Bool {
+                s.exercises[ei].sets[si].done = d
+                s.exercises[ei].sets[si].half = !d && op["half"] as? Bool == true
+            }
             if let k = op["kind"] as? String { s.exercises[ei].sets[si].kind = k }
         case "set.add":
             guard let pos = op["pos"] as? Int, let ei = s.exercises.firstIndex(where: { $0.pos == pos }) else { break }
@@ -345,10 +365,11 @@ final class GymStore: ObservableObject {
             if s.exercises[ei].sets.isEmpty { s.exercises.remove(at: ei) }
         case "ex.add":
             let name = op["name"] as? String ?? "Exercise"
-            let last = pack.library.first { $0.name == name }?.last ?? []
+            let known = pack.library.first { $0.name == name }
+            let last = known?.last ?? []
             let cids = op["cids"] as? [String] ?? []
-            s.exercises.append(GymExercise(pos: op["pos"] as? Int ?? s.exercises.count, name: name, rest_s: 90, superset: nil,
-                                           muscles: pack.library.first { $0.name == name }?.muscles,
+            s.exercises.append(GymExercise(pos: op["pos"] as? Int ?? s.exercises.count, name: name, rest_s: known?.rest_s ?? 90, sides: known?.sides, superset: nil,
+                                           muscles: known?.muscles,
                                            sets: cids.enumerated().map { i, c in GymSet(sid: nil, cid: c, kind: "N", weight: nil, reps: nil, done: false, prev: i < last.count ? last[i] : last.last) }))
         case "ex.remove":
             if let pos = op["pos"] as? Int { s.exercises.removeAll { $0.pos == pos } }
@@ -370,7 +391,8 @@ final class GymStore: ObservableObject {
         session = s
     }
 
-    private func adopt(_ s: GymSession?) {
+    /// `age`: how old the answer is (half the round trip)
+    private func adopt(_ s: GymSession?, age: TimeInterval = 0) {
         guard let s = s else {
             if session?.id != nil { clearLocal() }           // finished / discarded elsewhere (watch, web)
             return
@@ -378,7 +400,12 @@ final class GymStore: ObservableObject {
         session = s
         if let e = s.elapsed_s { startedAt = Date().addingTimeInterval(-TimeInterval(e)); UserDefaults.standard.set(startedAt, forKey: "gym.startedAt") }
         if let r = s.rest, let now = s.now, r.until > now {
-            setRest(Date().addingTimeInterval((r.until - now) / 1000), total: max(1, r.total))
+            // The same rest as ours, measured over the network: keep ours. Taking it over on every sync moved the end
+            // a little further each time. Nor may one that just ran out here start again.
+            let end = Date().addingTimeInterval((r.until - now) / 1000 - age)
+            let same = restEnd.map { restTotal == r.total && abs($0.timeIntervalSince(end)) < 3 } ?? false
+            let over = restEnd == nil && (restOverAt.map { abs($0.timeIntervalSince(end)) < 4 } ?? false)
+            if !same && !over && end > Date() { setRest(end, total: max(1, r.total)) }
         } else if restEnd != nil && s.rest == nil && queue.isEmpty {
             stopRest()
         }

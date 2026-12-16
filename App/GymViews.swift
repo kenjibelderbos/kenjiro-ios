@@ -178,7 +178,7 @@ struct ExerciseCard: View {
                             .padding(.horizontal, 6).padding(.vertical, 2).background(Ink.superset(i), in: RoundedRectangle(cornerRadius: 2))
                     }
                     Text(ex.name).font(Typo.serif(19)).foregroundStyle(Ink.vermilion).fixedSize(horizontal: false, vertical: true)
-                    Text(([((ex.muscles ?? []).prefix(3).joined(separator: ", "))].filter { !$0.isEmpty } + ["rest \(mmss(ex.rest_s ?? 90))"]).joined(separator: " · "))
+                    Text(([((ex.muscles ?? []).prefix(3).joined(separator: ", "))].filter { !$0.isEmpty } + [(ex.sides == 2 ? "each leg · " : "") + "rest \(mmss(ex.rest_s ?? 90))"]).joined(separator: " · "))
                         .font(.caption).foregroundStyle(Ink.muted)
                 }
                 Spacer()
@@ -229,6 +229,7 @@ struct SetRow: View {
     let ex: GymExercise
     let set: GymSet
     let label: String
+    private var firstLeg: Bool { set.half == true && !set.done }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -245,10 +246,14 @@ struct SetRow: View {
             NumberField(value: set.reps, placeholder: fmt(set.prev?.reps), decimal: false) { store.setValue(set, reps: .some($0)) }
                 .frame(width: 60).padding(.horizontal, 3)
             Button { store.toggle(set, in: ex) } label: {
-                Image(systemName: "checkmark").font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(set.done ? Ink.paperHi : Ink.navy)
-                    .frame(width: 38, height: 34)
-                    .background(set.done ? Ink.field : Ink.rule.opacity(0.45), in: RoundedRectangle(cornerRadius: 2))
+                Group {
+                    if firstLeg { Text("1/2").font(.system(size: 13, weight: .bold)) }        // one-leg lift: the other leg is next
+                    else { Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)) }
+                }
+                .foregroundStyle(set.done ? Ink.paperHi : firstLeg ? Ink.field : Ink.navy)
+                .frame(width: 38, height: 34)
+                .background(set.done ? Ink.field : Ink.rule.opacity(0.45), in: RoundedRectangle(cornerRadius: 2))
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(firstLeg ? Ink.field : .clear, lineWidth: 1.5))
             }
             .frame(width: 44)
         }

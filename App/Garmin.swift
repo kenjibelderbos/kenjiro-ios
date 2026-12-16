@@ -96,27 +96,30 @@ final class Garmin: NSObject, IQDeviceEventDelegate, IQAppMessageDelegate, IQUIO
 
     private var inFlight = false
     private var controls: [(msg: [String: Any], tries: Int)] = []
-    private var pendingState: [String: Any]?
+    /// Builds the state message at the moment the line is free, so it always holds the newest workout and a fresh
+    /// clock. Returns nil when the watch is up to date. `delivered` hears whether the watch got it.
+    typealias StateMaker = () -> (msg: [String: Any], delivered: (Bool) -> Void)?
+    private var pendingState: StateMaker?
+    private var stateTries = 0
     private var lastSent = Date.distantPast
     private var flightId = 0
 
     func post(_ msg: [String: Any]) { onMain { self.controls.append((msg, 0)); self.pump() } }
-    func postState(_ msg: [String: Any]) { onMain { self.pendingState = msg; self.pump() } }
-    func heartbeat() {
-        onMain {
-            guard !self.inFlight, self.controls.isEmpty, self.pendingState == nil,
-                  Date().timeIntervalSince(self.lastSent) > 4 else { return }
-            self.controls.append((["t": "hb"], 2)); self.pump()
-        }
-    }
+    func postState(_ make: @escaping StateMaker) { onMain { self.pendingState = make; self.pump() } }
+    var quiet: Bool { !inFlight && controls.isEmpty && pendingState == nil && Date().timeIntervalSince(lastSent) > 4 }
 
     private func onMain(_ f: @escaping () -> Void) { Thread.isMainThread ? f() : DispatchQueue.main.async(execute: f) }
 
     private func pump() {
         guard !inFlight, let a = app else { return }
-        let msg: [String: Any], tries: Int, isState: Bool
-        if !controls.isEmpty { let c = controls.removeFirst(); msg = c.msg; tries = c.tries; isState = false }
-        else if let s = pendingState { msg = s; tries = 0; pendingState = nil; isState = true }
+        let msg: [String: Any], tries: Int
+        var make: StateMaker?, delivered: ((Bool) -> Void)?
+        if !controls.isEmpty { let c = controls.removeFirst(); msg = c.msg; tries = c.tries }
+        else if let m = pendingState {
+            pendingState = nil
+            guard let s = m() else { return }
+            msg = s.msg; tries = 0; make = m; delivered = s.delivered
+        }
         else { return }
         inFlight = true; flightId += 1
         let id = flightId
@@ -124,9 +127,13 @@ final class Garmin: NSObject, IQDeviceEventDelegate, IQAppMessageDelegate, IQUIO
         let done: (Bool) -> Void = { [weak self] ok in
             guard let self = self, self.inFlight, self.flightId == id else { return }
             self.inFlight = false
+            delivered?(ok)
+            if ok, make != nil { self.stateTries = 0 }
             if !ok {
-                // a lost state is not resent: the watch asks again (hi every 5 s) and gets the newest one
-                if !isState && tries < 2 { self.controls.insert((msg, tries + 1), at: 0) }
+                if let m = make {          // twice more with what is newest by then; after that the watch asks (hi every 5 s)
+                    self.stateTries += 1
+                    if self.stateTries < 3 { if self.pendingState == nil { self.pendingState = m } } else { self.stateTries = 0 }
+                } else if tries < 2 { self.controls.insert((msg, tries + 1), at: 0) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.pump() }
             } else { self.pump() }
         }
