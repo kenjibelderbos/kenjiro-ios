@@ -10,7 +10,9 @@ final class WatchMonitor: ObservableObject {
     @Published private(set) var app = "–"
     @Published private(set) var lastMessage: Date?
     @Published private(set) var lines: [Line] = []
-    @Published private(set) var sent = 0, delivered = 0, largest = 0
+    @Published private(set) var sent = 0
+    @Published private(set) var delivered = 0
+    @Published private(set) var largest = 0
     @Published private(set) var trips: [Int] = []
     @Published private(set) var steady = false                 // a ping every 15 s, to test with the phone locked
     private var waiting: [Int: (at: Date, size: Int)] = [:], next = 0, timer: Task<Void, Never>?
