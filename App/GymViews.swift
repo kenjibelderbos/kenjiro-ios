@@ -4,14 +4,28 @@ import SwiftUI
 
 struct GymTab: View {
     @EnvironmentObject var store: GymStore
+    @State private var section = Section.workout
+    enum Section: String, CaseIterable { case workout = "Workout", history = "History", exercises = "Exercises" }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 PaperBackground()
-                if let s = store.session { WorkoutView(session: s) } else { StartView() }
+                if let s = store.session { WorkoutView(session: s) } else {
+                    VStack(spacing: 0) {
+                        sections
+                        switch section {
+                        case .workout: StartView()
+                        case .history: ScrollView { HistoryList().padding(16) }
+                        case .exercises: ScrollView { ExercisesList().padding(16) }
+                        }
+                    }
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .screens()
         }
+        .tint(Ink.vermilion)
         .onAppear { store.appear() }
         .alert("Gym", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK", role: .cancel) {}
@@ -29,6 +43,24 @@ struct GymTab: View {
     }
 }
 
+extension GymTab {
+    /// Underlined tabs, as on the site
+    private var sections: some View {
+        HStack(spacing: 0) {
+            ForEach(Section.allCases, id: \.self) { s in
+                Button { section = s } label: {
+                    Text(s.rawValue).font(.system(size: 14, weight: .semibold)).foregroundStyle(section == s ? Ink.vermilion : Ink.muted)
+                        .frame(maxWidth: .infinity).frame(height: 44)
+                        .overlay(alignment: .bottom) { Rectangle().fill(section == s ? Ink.vermilion : .clear).frame(height: 2) }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(section == s ? .isSelected : [])
+            }
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(Ink.rule).frame(height: 1) }
+    }
+}
+
 // MARK: - start: templates from your history
 
 struct StartView: View {
@@ -39,7 +71,7 @@ struct StartView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Workout").font(Typo.serif(34)).foregroundStyle(Ink.navy)
                     Spacer()
-                    NavigationLink { WatchScreen() } label: { Caps("Watch", color: Ink.vermilion) }
+                    NavigationLink(value: Screen.watch) { Caps("Watch", color: Ink.vermilion) }
                 }
                 .padding(.top, 8)
                 Button { store.start(template: nil) } label: { Text("Start an empty workout") }
@@ -168,6 +200,7 @@ struct ExerciseCard: View {
     @EnvironmentObject var store: GymStore
     let ex: GymExercise
     let supersetIndex: Int?
+    @State private var history = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -177,7 +210,10 @@ struct ExerciseCard: View {
                         Text("SUPERSET").font(.system(size: 10, weight: .bold)).tracking(1.4).foregroundStyle(Ink.paperHi)
                             .padding(.horizontal, 6).padding(.vertical, 2).background(Ink.superset(i), in: RoundedRectangle(cornerRadius: 2))
                     }
-                    Text(ex.name).font(Typo.serif(19)).foregroundStyle(Ink.vermilion).fixedSize(horizontal: false, vertical: true)
+                    Button { history = true } label: {                      // earlier sessions of this exercise
+                        Text(ex.name).font(Typo.serif(19)).foregroundStyle(Ink.vermilion).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .buttonStyle(.plain).accessibilityHint("Shows earlier sessions")
                     Text(([((ex.muscles ?? []).prefix(3).joined(separator: ", "))].filter { !$0.isEmpty } + [(ex.sides == 2 ? "each leg · " : "") + "rest \(mmss(ex.rest_s ?? 90))"]).joined(separator: " · "))
                         .font(.caption).foregroundStyle(Ink.muted)
                 }
@@ -214,6 +250,10 @@ struct ExerciseCard: View {
         .background(Ink.paperHi, in: RoundedRectangle(cornerRadius: 2))
         .overlay(RoundedRectangle(cornerRadius: 2).stroke(Ink.rule, lineWidth: 1))
         .overlay(alignment: .leading) { if let i = supersetIndex { Rectangle().fill(Ink.superset(i)).frame(width: 3) } }
+        .sheet(isPresented: $history) {
+            Page(title: ex.name) { ExerciseHistoryView(name: ex.name, links: false) }.padding(.top, 18).background(PaperBackground())
+                .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }
     }
 
     private func label(_ i: Int, _ set: GymSet) -> String {

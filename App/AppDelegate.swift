@@ -6,6 +6,7 @@ struct KenjiroApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var account = Account.shared
     @StateObject private var gym = GymStore()
+    @StateObject private var nav = Nav()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -13,12 +14,12 @@ struct KenjiroApp: App {
             RootView()
                 .environmentObject(account)
                 .environmentObject(gym)
+                .environmentObject(nav)
                 .onOpenURL { url in _ = Garmin.shared.handle(url: url) }   // Garmin Connect returns here
                 .onAppear { EventHub.shared.gym = gym; gym.appear() }      // watch messages -> the workout
         }
         .onChange(of: phase) { p in
             if p == .active { Rest.shared.tidy(); gym.appear(); Task { await Habits.shared.appear() } }   // sync + watch heartbeat, whatever tab is open
-            EventHub.shared.emit("app.state", ["state": p == .background ? "background" : "active"])
         }
     }
 }
@@ -45,14 +46,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Garmin / app events go to every live web view (the watch page listens)
+/// Garmin events go to the workout and to the Watch screen
 final class EventHub: GarminEvents {
     static let shared = EventHub()
-    private var views = NSHashTable<ShellViewController>.weakObjects()
     weak var gym: GymStore?
-    func add(_ v: ShellViewController) { views.add(v) }
     func emit(_ name: String, _ data: [String: Any]) {
-        for v in views.allObjects { v.emit(name, data) }
+        Task { @MainActor in WatchMonitor.shared.event(name, data) }
         if name == "garmin.message" {
             let msg = data["data"]
             // the watch can wake us in the background (Bluetooth): finish answering it before iOS suspends us

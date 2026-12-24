@@ -1,14 +1,15 @@
-# Kenjiro iPhone shell
+# Kenjiro for iPhone
 
-A thin native iPhone wrapper around the Kenjiro web app, built without a Mac.
-It hosts the web UI in a WKWebView and adds what a web page can't do: a Bluetooth link to a Garmin
-watch (Connect IQ iOS SDK). All app logic lives in the web app and on the watch; Swift is only a pipe.
+The native iPhone app of a personal training site: SwiftUI, built without a Mac. It reads everything from the site's JSON API and
+keeps it on the phone, so every screen also opens without a connection. During a workout it talks to a Garmin watch over Bluetooth.
 
-- `project.yml` — XcodeGen spec; the Xcode project is generated in CI.
-- `App/` — Swift shell (`ShellViewController` = web view + bridge, `Garmin` = Connect IQ pipe).
-- `App/www/index.html` — start page and the watch-link test.
-- `.github/workflows/build.yml` — builds an unsigned `.ipa` on every push and publishes it as release `latest`.
-
-Install: download `Kenjiro.ipa` from the latest release and sideload it with Sideloadly (free Apple ID).
+- `project.yml`: XcodeGen spec; the Xcode project is generated in CI.
+- `App/Cloud.swift`: the API with the copy on the phone. `App/Models.swift`: its answers.
+- `App/WeekViews.swift`, `ActivityView.swift`, `CreatineView.swift`: Week tab. `Gym*.swift`: Gym tab. `HeatmapTab.swift`: Map tab.
+  `Planner*.swift`: Routes tab.
+- `App/MapCanvas.swift`, `Heat.swift`: Apple's map with a density heatmap on it. `App/Charts.swift`: charts and elevation profile.
+- `App/Garmin.swift`, `WatchLink.swift`, `WatchView.swift`: the watch (Connect IQ iOS SDK).
+- `App/Demo.swift`: invented data for the screenshots CI makes in the simulator (`-demo`, `-tab map`, `-open creatine`).
+- `.github/workflows/build.yml`: compiles every push; `main` also goes to TestFlight.
 
 No secrets live in this repository.

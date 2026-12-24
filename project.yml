@@ -13,12 +13,8 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: App
-        excludes: ["www/**"]
+      - App
       - Shared
-      - path: App/www
-        type: folder
-        buildPhase: resources
     dependencies:
       - package: ConnectIQ
       - target: RestWidget

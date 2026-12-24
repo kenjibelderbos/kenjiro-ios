@@ -161,11 +161,24 @@ jobs:
             xcrun simctl terminate "$UDID" eu.kenjiro.app 2>/dev/null || true
             xcrun simctl launch "$UDID" eu.kenjiro.app "$@"; sleep 7
             xcrun simctl io "$UDID" screenshot "shots/$name.png"; }
-          shot 1-login -demo -login
-          shot 2-start -demo
-          shot 3-workout -demo -workout
-          shot 4-rest -demo -workout -rest
-          shot 5-offline -demo -offline
+          shot 01-login -demo -login
+          shot 02-week -demo
+          shot 03-calendar -demo -open calendar
+          shot 04-activity -demo -open activity
+          shot 05-strength -demo -open strength
+          shot 06-creatine -demo -open creatine
+          shot 07-plan -demo -open plan
+          shot 08-gym -demo -tab gym
+          shot 09-workout -demo -tab gym -workout
+          shot 10-rest -demo -tab gym -workout -rest
+          shot 11-history -demo -open history
+          shot 12-exercise -demo -open exercise
+          shot 13-watch -demo -open watch
+          shot 14-map -demo -tab map
+          shot 15-routes -demo -tab routes
+          shot 16-routes-open -demo -tab routes -sheet
+          # a screen that crashed leaves a report: fail instead of publishing a picture of the home screen
+          ls ~/Library/Logs/DiagnosticReports/ | grep -i kenjiro && exit 1 || echo "no crashes"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -13,6 +13,7 @@ enum Ink {
     static let rule = Color(hex: 0x1b1712).opacity(0.16)
     static let field = Color(hex: 0x4c7a4a)          // done sets
     static let fieldTint = Color(hex: 0x4c7a4a).opacity(0.14)
+    static let indigo = Color(hex: 0x2c4a5e)         // the sea of the print
     static let agave = Color(hex: 0x3f6f8a)
     static let rose = Color(hex: 0xb5677a)
     /// superset colours by order in the workout (same as phone web + watch): gold, agave blue, rose

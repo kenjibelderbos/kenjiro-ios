@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import UserNotifications
 
 /// Creatine: which days it was taken, and a reminder at 21:00 on the days it was not.
@@ -20,10 +21,16 @@ final class Habits: NSObject, ObservableObject {
         get { store.dictionary(forKey: "creatine.pending") as? [String: Bool] ?? [:] }
         set { store.set(newValue, forKey: "creatine.pending") }
     }
+    /// Ticks made here that the shown page may not have yet: they win over the server's answer until the next one
+    @Published private var changed: [String: Bool] = [:]
+    func taken(_ day: String, server: Bool) -> Bool { changed[day] ?? server }
+    func caughtUp() { changed = pending }
+
     private let off = ProcessInfo.processInfo.arguments.contains("-demo")     // CI screenshots: no permission dialog
 
     /// At launch, before anything else: a tap on "Taken" can be what starts the app
     func start() {
+        changed = pending
         let c = UNUserNotificationCenter.current()
         c.delegate = self
         let done = UNNotificationAction(identifier: Self.takenAction, title: "Taken", options: [])
@@ -44,12 +51,14 @@ final class Habits: NSObject, ObservableObject {
     func set(_ day: String, _ done: Bool) async -> [String: Any]? {
         if done { taken.insert(day) } else { taken.remove(day) }
         pending[day] = done
+        changed[day] = done
+        if done { UINotificationFeedbackGenerator().notificationOccurred(.success) }
         plan()
         return await sync()
     }
 
     private func sync() async -> [String: Any]? {
-        guard let token = Account.shared.token else { return nil }
+        guard !off, let token = Account.shared.token else { return nil }
         let api = GymAPI(token: token, base: Account.server.appendingPathComponent("api/habits"))
         do {
             for (day, done) in pending {
@@ -69,6 +78,7 @@ final class Habits: NSObject, ObservableObject {
 
     /// What the creatine page shows. Without this a blocked reminder looks the same as a working one.
     func status() async -> [String: Any] {
+        if off { return ["state": "on", "next": "today at 21:00"] }
         let c = UNUserNotificationCenter.current(), s = await c.notificationSettings()
         guard s.authorizationStatus == .authorized, s.alertSetting == .enabled || s.lockScreenSetting == .enabled else { return ["state": "off"] }
         if s.scheduledDeliverySetting == .enabled { return ["state": "summary"] }
@@ -105,6 +115,7 @@ final class Habits: NSObject, ObservableObject {
     }
 
     private func plan() {
+        guard !off else { return }
         let c = UNUserNotificationCenter.current(), cal = Calendar(identifier: .gregorian), taken = self.taken
         for i in 0..<30 {
             guard let date = cal.date(byAdding: .day, value: i, to: Date()) else { continue }
@@ -130,10 +141,7 @@ final class Habits: NSObject, ObservableObject {
     fileprivate func answered(day: String?, action: String) async {
         if action == Self.takenAction, let day = day {
             let bg = BackgroundTime()
-            let r = await set(day, true)
-            var data: [String: Any] = r ?? [:]
-            data["day"] = day; data["done"] = true
-            EventHub.shared.emit("habit.changed", data)                       // an open Week page fills the jar
+            _ = await set(day, true)                                          // an open Week screen fills the jar
             bg.end()
         } else if action == UNNotificationDefaultActionIdentifier {
             openWeek += 1

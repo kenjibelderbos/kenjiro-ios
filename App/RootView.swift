@@ -1,59 +1,26 @@
 import SwiftUI
-import WebKit
 
-/// Native tab bar: Week · Gym · Map · Routes. Gym is native SwiftUI; the others are the site's pages for now.
+/// The four tabs, or the login once
 struct RootView: View {
     @EnvironmentObject var account: Account
-    @State private var tab: Tab = Self.initialTab
+    @EnvironmentObject var nav: Nav
     @ObservedObject private var habits = Habits.shared
-    enum Tab: Hashable { case week, gym, map, routes }
-
-    static var initialTab: Tab {
-        let a = ProcessInfo.processInfo.arguments
-        if let i = a.firstIndex(of: "-tab"), i + 1 < a.count {
-            return ["week": .week, "map": .map, "routes": .routes][a[i + 1]] ?? .gym
-        }
-        return .gym
-    }
-    private var demo: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
+    private var showLogin: Bool { Cloud.demo ? ProcessInfo.processInfo.arguments.contains("-login") : !account.isLoggedIn }
 
     var body: some View {
-        if account.isLoggedIn || (demo && !ProcessInfo.processInfo.arguments.contains("-login")) {
-            TabView(selection: $tab) {
-                WebTab(path: "/").tabItem { Label("Week", systemImage: "calendar") }.tag(Tab.week)
-                GymTab().tabItem { Label("Gym", systemImage: "dumbbell") }.tag(Tab.gym)
-                WebTab(path: "/map").tabItem { Label("Map", systemImage: "map") }.tag(Tab.map)
-                WebTab(path: "/routes/plan").tabItem { Label("Routes", systemImage: "point.topleft.down.curvedto.point.bottomright.up") }.tag(Tab.routes)
+        if showLogin { LoginView() } else {
+            TabView(selection: $nav.tab) {
+                WeekTab().tabItem { Label("Week", systemImage: "calendar") }.tag(AppTab.week)
+                GymTab().tabItem { Label("Gym", systemImage: "dumbbell") }.tag(AppTab.gym)
+                HeatmapTab().tabItem { Label("Map", systemImage: "map") }.tag(AppTab.map)
+                RoutesTab().tabItem { Label("Routes", systemImage: "point.topleft.down.curvedto.point.bottomright.up") }.tag(AppTab.routes)
             }
             .tint(Ink.vermilion)
-            .onAppear { if habits.openWeek > 0 { tab = .week }; Task { await habits.appear() } }   // also right after logging in
-            .onChange(of: habits.openWeek) { _ in tab = .week }                                   // tapped the reminder
-        } else {
-            LoginView()
+            .preferredColorScheme(.light)                                    // the cream is the identity
+            .task { await habits.appear(); await Cloud.shared.prepareOffline() }     // also right after logging in
+            .onChange(of: habits.openWeek) { _ in nav.week = nil; nav.weekPath = []; nav.tab = .week }       // tapped the reminder
         }
     }
-}
-
-/// A site page in a native tab (one web view per tab, kept alive while switching)
-struct WebTab: UIViewControllerRepresentable {
-    let path: String
-    func makeUIViewController(context: Context) -> ShellViewController { ShellViewController(start: .site(path)) }
-    func updateUIViewController(_ vc: ShellViewController, context: Context) {}
-}
-
-/// The watch link screen (bundled page: watch status + Bluetooth test); native in a later step
-struct WatchScreen: View {
-    var body: some View {
-        BundledPage(name: "watch").ignoresSafeArea(edges: .bottom)
-            .navigationTitle("Watch").navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
-    }
-}
-
-struct BundledPage: UIViewControllerRepresentable {
-    let name: String
-    func makeUIViewController(context: Context) -> ShellViewController { ShellViewController(start: .bundled(name)) }
-    func updateUIViewController(_ vc: ShellViewController, context: Context) {}
 }
 
 // MARK: - login (once; the token goes to the Keychain)
