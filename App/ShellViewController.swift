@@ -149,6 +149,14 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
                 answer["ok"] = true
                 reply(answer)
             }
+        case "habit.status": Task { @MainActor in reply(await Habits.shared.status()) }
+        case "habit.test": Habits.shared.test(); reply(["ok": true])
+        case "settings.open":                            // Kenjiro's page in the iOS settings (notifications)
+            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+            reply(["ok": true])
+        case "file.share":                               // a web view has no downloads: hand the file to the share sheet
+            guard let name = args["name"] as? String, let text = args["text"] as? String else { return reply(["error": "bad file"]) }
+            reply(share(name: name, text: text) ? ["ok": true] : ["error": "could not write the file"])
         case "haptic":                                   // light = a tap, success = set done
             if (args["kind"] as? String) == "success" { success.notificationOccurred(.success) } else { haptic.impactOccurred() }
             reply(["ok": true])
@@ -168,6 +176,17 @@ final class ShellViewController: UIViewController, WKScriptMessageHandler, WKNav
             reply(["ok": true])
         default: reply(["error": "unknown command \(cmd)"])
         }
+    }
+
+    /// Save to Files, OneLapFit, Garmin Connect, AirDrop, ... The file keeps its name, so the receiving app sees a .gpx
+    private func share(name: String, text: String) -> Bool {
+        let safe = name.replacingOccurrences(of: "/", with: "-")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(safe.isEmpty ? "file.txt" : safe)
+        do { try Data(text.utf8).write(to: file, options: .atomic) } catch { return false }
+        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = view
+        present(sheet, animated: true)
+        return true
     }
 
     // MARK: Swift -> JS

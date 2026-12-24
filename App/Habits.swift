@@ -67,6 +67,43 @@ final class Habits: NSObject, ObservableObject {
         } catch { return nil }
     }
 
+    /// What the creatine page shows. Without this a blocked reminder looks the same as a working one.
+    func status() async -> [String: Any] {
+        let c = UNUserNotificationCenter.current(), s = await c.notificationSettings()
+        guard s.authorizationStatus == .authorized, s.alertSetting == .enabled || s.lockScreenSetting == .enabled else { return ["state": "off"] }
+        if s.scheduledDeliverySetting == .enabled { return ["state": "summary"] }
+        plan()                                           // allowed in the iOS settings a moment ago: plan them now
+        let waiting = await c.pendingNotificationRequests()
+        let next = waiting.filter { $0.identifier.hasPrefix(Self.prefix) }
+            .compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }.min()
+        guard let next = next else { return ["state": "on"] }
+        let time = DateFormatter(); time.dateFormat = "HH:mm"
+        let day = DateFormatter(); day.dateFormat = "d MMMM"; day.locale = Locale(identifier: "en_GB")
+        let cal = Calendar.current
+        let when = cal.isDateInToday(next) ? "today" : cal.isDateInTomorrow(next) ? "tomorrow" : "on " + day.string(from: next)
+        return ["state": "on", "next": "\(when) at \(time.string(from: next))"]
+    }
+
+    /// "Send a test": a notification five seconds from now (time to lock the phone)
+    func test() {
+        let n = UNMutableNotificationContent()           // no "Taken" button: a test must not count as a scoop
+        n.title = "Creatine"
+        n.body = "This is a test. The real one comes at \(Self.hour):00."
+        n.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "test-creatine", content: n,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false)))
+    }
+
+    private static func content(day: String) -> UNNotificationContent {
+        let n = UNMutableNotificationContent()
+        n.title = "Creatine"
+        n.body = "Not taken yet today."
+        n.sound = .default
+        n.categoryIdentifier = category
+        n.userInfo = ["day": day]
+        return n
+    }
+
     private func plan() {
         let c = UNUserNotificationCenter.current(), cal = Calendar(identifier: .gregorian), taken = self.taken
         for i in 0..<30 {
@@ -80,13 +117,7 @@ final class Habits: NSObject, ObservableObject {
                 continue
             }
             if let t = cal.date(from: at), t <= Date() { continue }           // 21:00 has passed
-            let n = UNMutableNotificationContent()
-            n.title = "Creatine"
-            n.body = "Not taken yet today."
-            n.sound = .default
-            n.categoryIdentifier = Self.category
-            n.userInfo = ["day": day]
-            c.add(UNNotificationRequest(identifier: id, content: n,       // the same id replaces the earlier one
+            c.add(UNNotificationRequest(identifier: id, content: Self.content(day: day),       // the same id replaces the earlier one
                                         trigger: UNCalendarNotificationTrigger(dateMatching: at, repeats: false)))
         }
     }

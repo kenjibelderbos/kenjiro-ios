@@ -142,13 +142,17 @@ final class GymStore: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             await self?.refreshPack()
+            var turn = 0
             while !Task.isCancelled {
                 await self?.heartbeat()
-                await self?.tick()
-                try? await Task.sleep(nanoseconds: 2_000_000_000)      // every 2 s, as the web app
+                // every 2 s during a workout; without one every 10 s: only to see one started on the watch or the web
+                if self?.idle == false || turn % 5 == 0 { await self?.tick() }
+                turn += 1
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
     }
+    private var idle: Bool { session == nil && queue.isEmpty }
     func disappear() { pollTask?.cancel(); pollTask = nil }
 
     func refreshPack() async {

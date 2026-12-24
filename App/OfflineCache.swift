@@ -10,8 +10,8 @@ import WebKit
 /// Knows nothing about the gym.
 final class OfflineCache {
     static let site = URL(string: "https://app.kenjiro.eu")!
-    /// Pages kept ready even if not opened recently (the gym must open at the gym)
-    static let always = ["/", "/gym/", "/gym/history", "/gym/exercises"]
+    /// Pages kept ready even if not opened recently (the gym is native and keeps its own data)
+    static let always = ["/", "/creatine", "/workouts"]
 
     private let dir: URL = {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

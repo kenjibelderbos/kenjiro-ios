@@ -250,7 +250,7 @@ struct SetRow: View {
                     if firstLeg { Text("1/2").font(.system(size: 13, weight: .bold)) }        // one-leg lift: the other leg is next
                     else { Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)) }
                 }
-                .foregroundStyle(set.done ? Ink.paperHi : firstLeg ? Ink.field : Ink.navy)
+                .foregroundStyle(set.done ? Ink.paperHi : firstLeg ? Ink.field : Ink.navy.opacity(0.3))      // open = faint, so done stands out
                 .frame(width: 38, height: 34)
                 .background(set.done ? Ink.field : Ink.rule.opacity(0.45), in: RoundedRectangle(cornerRadius: 2))
                 .overlay(RoundedRectangle(cornerRadius: 2).stroke(firstLeg ? Ink.field : .clear, lineWidth: 1.5))
