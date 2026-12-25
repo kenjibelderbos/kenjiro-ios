@@ -103,10 +103,11 @@ struct MapCanvas: UIViewRepresentable {
                 m.pointOfInterestFilter = .excludingAll
                 map.preferredConfiguration = m
             }
-            guard turned, !first || c.threeD else { return }
+            map.tilted = c.threeD
+            guard turned, !first else { return }          // the first view is set by `fit`, tilted when needed
             let cam = MKMapCamera(lookingAtCenter: map.centerCoordinate, fromDistance: c.threeD ? min(map.camera.centerCoordinateDistance, 14_000) : map.camera.centerCoordinateDistance,
                                   pitch: c.threeD ? 65 : 0, heading: c.threeD ? (map.camera.heading == 0 ? 340 : map.camera.heading) : 0)
-            map.setCamera(cam, animated: !first)
+            map.setCamera(cam, animated: true)
         }
 
         // MARK: heat, popular (below it) and the veil (below both); Apple's labels stay on top
@@ -239,9 +240,11 @@ struct MapCanvas: UIViewRepresentable {
 /// Moving the camera only works once the map has a size
 final class CanvasMapView: MKMapView {
     private var waiting: MapFit?
+    var tilted = false                     // 3D: fitting a rect always gives a flat camera, so tilt it again afterwards
     func go(_ f: MapFit, animated: Bool) {
         guard bounds.width > 1, bounds.height > 1 else { waiting = f; return }
-        setVisibleMapRect(f.rect, edgePadding: f.insets, animated: animated && window != nil)
+        setVisibleMapRect(f.rect, edgePadding: f.insets, animated: animated && window != nil && !tilted)
+        if tilted { setCamera(MKMapCamera(lookingAtCenter: centerCoordinate, fromDistance: camera.centerCoordinateDistance, pitch: 60, heading: 340), animated: false) }
     }
     override func layoutSubviews() {
         super.layoutSubviews()

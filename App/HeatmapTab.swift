@@ -46,7 +46,12 @@ struct HeatmapTab: View {
             }
             .padding(.horizontal, 12).padding(.top, 6)
         }
-        .task { await book.load() }
+        .task {
+            await book.load()
+            if Cloud.demo, ProcessInfo.processInfo.arguments.contains("-tilt") {       // CI screenshot: 3D switched on while looking
+                try? await Task.sleep(nanoseconds: 2_000_000_000); threeD = true
+            }
+        }
         .onAppear { if shown.isEmpty { filter() } }
         .onChange(of: book.version) { _ in filter() }
         .onChange(of: group) { _ in filter() }

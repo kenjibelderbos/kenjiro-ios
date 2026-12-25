@@ -183,6 +183,9 @@ jobs:
           shot 20-map-satellite -demo -tab map -map.style satellite
           shot 21-map-3d -demo -tab map -map.3d YES
           shot 22-routes-light -demo -tab routes -plan.style map -plan.mine YES
+          shot 23-activity-middle -demo -open activity -middle
+          shot 24-routes-3d -demo -tab routes -plan.3d YES -plan.style satellite
+          shot 25-map-3d-on -demo -tab map -map.style satellite -tilt
           # a screen that crashed leaves a report: fail instead of publishing a picture of the home screen
           ls ~/Library/Logs/DiagnosticReports/ | grep -i kenjiro && exit 1 || echo "no crashes"
       - uses: actions/upload-artifact@v4

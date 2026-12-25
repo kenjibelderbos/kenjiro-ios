@@ -142,6 +142,7 @@ struct Page<Content: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 32)
+            .id("page")
         }
         .demoBottom()
         .background(PaperBackground())
@@ -151,9 +152,17 @@ struct Page<Content: View>: View {
 }
 
 extension View {
-    /// CI screenshots of the lower half of a page (-demo -bottom)
+    /// CI screenshots further down a page (-demo -bottom or -middle), once its data is there
     @ViewBuilder func demoBottom() -> some View {
-        if #available(iOS 17.0, *), Cloud.demo, ProcessInfo.processInfo.arguments.contains("-bottom") { defaultScrollAnchor(.bottom) } else { self }
+        let args = ProcessInfo.processInfo.arguments
+        if #available(iOS 17.0, *), Cloud.demo, args.contains("-bottom") || args.contains("-middle") {
+            ScrollViewReader { page in
+                defaultScrollAnchor(.bottom).task {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    page.scrollTo("page", anchor: args.contains("-middle") ? .center : .bottom)
+                }
+            }
+        } else { self }
     }
 }
 
