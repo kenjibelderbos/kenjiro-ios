@@ -169,15 +169,23 @@ final class HeatRenderer: MKOverlayRenderer {
     }
 }
 
-/// Satellite is too bright under glowing lines: a dark veil between the photo and the heat
+/// Between Apple's map and our layers. Satellite: a dark veil, the photo is too bright under glowing lines.
+/// Night: takes the blue and green out of Apple's dark map, so it is the calm dark grey of the site.
 final class VeilOverlay: NSObject, MKOverlay {
     let coordinate = CLLocationCoordinate2D(latitude: 0, longitude: 0)
     let boundingMapRect = MKMapRect.world
+    let grey: Bool
+    init(grey: Bool) { self.grey = grey }
 }
 
 final class VeilRenderer: MKOverlayRenderer {
+    init(_ veil: VeilOverlay) {
+        super.init(overlay: veil)
+        if veil.grey { blendMode = .color }              // keeps light and dark, replaces the colour
+    }
     override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
-        context.setFillColor(UIColor.black.withAlphaComponent(0.4).cgColor)
+        let grey = (overlay as? VeilOverlay)?.grey == true
+        context.setFillColor(grey ? UIColor(white: 0.5, alpha: 1).cgColor : UIColor.black.withAlphaComponent(0.4).cgColor)
         context.fill(rect(for: mapRect))
     }
 }

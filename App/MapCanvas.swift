@@ -115,7 +115,9 @@ struct MapCanvas: UIViewRepresentable {
             guard let map = map else { return }
             map.removeOverlays([heat, veil, popular].compactMap { $0 as MKOverlay? })
             heat = nil; veil = nil; popular = nil
-            if c.style == .satellite && (!c.heat.isEmpty || c.popular != nil) { let v = VeilOverlay(); veil = v; map.insertOverlay(v, at: 0, level: .aboveRoads) }
+            if c.style == .night || (c.style == .satellite && (!c.heat.isEmpty || c.popular != nil)) {
+                let v = VeilOverlay(grey: c.style == .night); veil = v; map.insertOverlay(v, at: 0, level: .aboveRoads)
+            }
             if let sport = c.popular { let p = PopularTiles.make(sport); popular = p; map.addOverlay(p, level: .aboveRoads) }
             if !c.heat.isEmpty { let h = HeatOverlay(routes: c.heat, style: c.style, width: c.heatWidth); heat = h; map.addOverlay(h, level: .aboveRoads) }
         }
@@ -132,7 +134,7 @@ struct MapCanvas: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let h = overlay as? HeatOverlay { let r = HeatRenderer(h); r.alpha = now?.heatAlpha ?? 1; return r }
-            if overlay is VeilOverlay { return VeilRenderer(overlay: overlay) }
+            if let v = overlay as? VeilOverlay { return VeilRenderer(v) }
             if let p = overlay as? PopularTiles { let r = MKTileOverlayRenderer(tileOverlay: p); r.alpha = 0.75; return r }
             if let l = overlay as? MKPolyline {
                 let r = MKPolylineRenderer(polyline: l), top = l === line

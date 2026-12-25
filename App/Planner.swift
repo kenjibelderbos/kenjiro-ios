@@ -85,7 +85,7 @@ final class Planner: ObservableObject {
     private func zoom() {
         guard let r = HeatRoute(track?.line.isEmpty == false ? track!.line : points) else { return }
         ticket += 1
-        fit = MapFit(r.rect, insets: UIEdgeInsets(top: 130, left: 40, bottom: 210, right: 40), ticket: ticket)
+        fit = MapFit(r.rect, insets: UIEdgeInsets(top: 24, left: 28, bottom: 24, right: 28), ticket: ticket)
     }
 
     // MARK: editing

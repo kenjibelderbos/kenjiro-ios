@@ -25,7 +25,7 @@ struct HeatmapTab: View {
         ZStack(alignment: .top) {
             MapCanvas(style: MapStyle(rawValue: style) ?? .night, heat: shown, popular: popular && book.popular ? popularSport : nil, threeD: threeD, fit: fit,
                       insets: UIEdgeInsets(top: 100, left: 8, bottom: 8, right: 8))
-                .ignoresSafeArea(edges: .top)
+                .ignoresSafeArea()
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     if places.count > 1 { placeMenu }
@@ -65,7 +65,7 @@ struct HeatmapTab: View {
         let first = places.first?.0
         guard let rect = to == nil ? HeatRoute.home(shown.filter { $0.place == first }) : HeatRoute.bounds(some) else { return }
         ticket += 1
-        fit = MapFit(rect, insets: UIEdgeInsets(top: 40, left: 24, bottom: 30, right: 24), ticket: ticket)
+        fit = MapFit(rect, insets: UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16), ticket: ticket)
     }
 
     private var placeMenu: some View {

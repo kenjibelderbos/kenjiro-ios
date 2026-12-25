@@ -25,7 +25,7 @@ struct RoutesTab: View {
         ZStack {
             MapCanvas(style: MapStyle(rawValue: style) ?? .night, heat: mine ? book.routes.filter { plan.mode.mine.contains($0.group) } : [], heatAlpha: 0.6,
                       popular: popular && book.popular ? plan.mode.popular : nil, threeD: threeD, line: plan.track?.line ?? [], dots: dots, cursor: cursor,
-                      fit: plan.fit ?? home, insets: UIEdgeInsets(top: 105, left: 8, bottom: 150, right: 8),
+                      fit: plan.fit ?? home, insets: UIEdgeInsets(top: 100, left: 8, bottom: 58, right: 8),
                       onTap: { c, onLine in typing = false; plan.tap(c, onLine: onLine) }, onDotTap: { plan.remove($0) }, onDotMove: { plan.move($0, to: $1) })
                 .ignoresSafeArea(edges: .top)
             VStack(spacing: 8) {
@@ -46,7 +46,7 @@ struct RoutesTab: View {
             .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { panel }
-        .task { await book.load(); if let r = book.home { home = MapFit(r, insets: UIEdgeInsets(top: 130, left: 24, bottom: 170, right: 24)) } }
+        .task { await book.load(); if let r = book.home { home = MapFit(r, insets: UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)) } }
         .task { await plan.start() }
         .sheet(isPresented: $list) { SavedRoutesSheet(plan: plan) }
         .sheet(item: $sharing) { ShareSheet(url: $0.url).presentationDetents([.medium, .large]) }

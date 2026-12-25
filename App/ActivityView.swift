@@ -96,7 +96,7 @@ struct ActivityView: View {
         if let first = trace.line.first, let last = trace.line.last, let whole = HeatRoute(trace.line) {
             MapCanvas(style: MapStyle(rawValue: style) ?? .night, line: trace.line,
                       dots: [MapDot(coordinate: first, kind: .start), MapDot(coordinate: last, kind: .finish)],
-                      cursor: cursor ?? selected.flatMap { trace.places.indices.contains($0) ? trace.places[$0] : nil }, fit: MapFit(whole.rect))
+                      cursor: cursor ?? selected.flatMap { trace.places.indices.contains($0) ? trace.places[$0] : nil }, fit: MapFit(whole.rect, insets: UIEdgeInsets(top: 28, left: 28, bottom: 64, right: 28)))
                 .frame(height: 330)
                 .clipShape(RoundedRectangle(cornerRadius: 2))
                 .overlay(RoundedRectangle(cornerRadius: 2).stroke(Ink.rule, lineWidth: 1))

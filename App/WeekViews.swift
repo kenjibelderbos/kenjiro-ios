@@ -32,6 +32,7 @@ struct WeekView: View {
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 28)
         }
+        .demoBottom()
         .background(PaperBackground())
         .refreshable { await sync(force: true) }
         .task(id: path) { await reload() }
@@ -70,7 +71,8 @@ struct WeekView: View {
                     arrow("chevron.right", w.next, "Next week")
                 }
                 HStack(alignment: .top, spacing: 0) {
-                    ForEach(w.days, id: \.date) { d in DayColumn(day: d, today: w.today).frame(maxWidth: .infinity) }
+                    let rows = w.days.map(\.badges).max() ?? 1               // room for the busiest day, so the jars stand in line
+                    ForEach(w.days, id: \.date) { d in DayColumn(day: d, today: w.today, rows: rows).frame(maxWidth: .infinity) }
                 }
                 Rectangle().fill(Ink.rule).frame(height: 1)
                 totals(w)
@@ -114,11 +116,16 @@ struct WeekView: View {
     }
 }
 
+private extension WeekData.Day {
+    var badges: Int { min(3, max(1, Set(acts.map(\.group)).count + planned.count)) }
+}
+
 private struct DayColumn: View {
     @EnvironmentObject var nav: Nav
     @ObservedObject private var habits = Habits.shared
     let day: WeekData.Day
     let today: String
+    let rows: Int
 
     /// One badge per sport, at most three, as on the site
     private var sports: [Badge] {
@@ -142,11 +149,13 @@ private struct DayColumn: View {
                 }
                 if day.acts.isEmpty && day.planned.isEmpty { Circle().stroke(Ink.rule, lineWidth: 1).frame(width: 34, height: 34) }
             }
+            .frame(minHeight: CGFloat(rows) * 39 - 5, alignment: .top)
             VStack(spacing: 0) {
                 if day.km > 0 { Text(String(format: day.km >= 100 ? "%.0f km" : "%.1f km", day.km)) }
                 if day.time_s > 0 { Text(hoursMinutes(day.time_s)) }
             }
             .font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.navy.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.7)
+            .frame(minHeight: 13, alignment: .top)
             if day.date <= today { jar }
         }
     }

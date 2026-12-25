@@ -143,9 +143,17 @@ struct Page<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 32)
         }
+        .demoBottom()
         .background(PaperBackground())
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Ink.paper, for: .navigationBar)
+    }
+}
+
+extension View {
+    /// CI screenshots of the lower half of a page (-demo -bottom)
+    @ViewBuilder func demoBottom() -> some View {
+        if #available(iOS 17.0, *), Cloud.demo, ProcessInfo.processInfo.arguments.contains("-bottom") { defaultScrollAnchor(.bottom) } else { self }
     }
 }
 
