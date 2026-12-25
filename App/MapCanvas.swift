@@ -51,6 +51,7 @@ struct MapCanvas: UIViewRepresentable {
         map.isUserInteractionEnabled = interactive
         map.showsCompass = interactive
         context.coordinator.map = map
+        map.onTilt = { [weak c = context.coordinator] in c?.redrawDots() }
         if interactive && onTap != nil { context.coordinator.addTap() }
         return map
     }
@@ -105,9 +106,10 @@ struct MapCanvas: UIViewRepresentable {
             }
             map.tilted = c.threeD
             guard turned, !first else { return }          // the first view is set by `fit`, tilted when needed
-            let cam = MKMapCamera(lookingAtCenter: map.centerCoordinate, fromDistance: c.threeD ? min(map.camera.centerCoordinateDistance, 14_000) : map.camera.centerCoordinateDistance,
+            let cam = MKMapCamera(lookingAtCenter: map.centerCoordinate, fromDistance: c.threeD ? min(map.camera.centerCoordinateDistance, 24_000) : map.camera.centerCoordinateDistance,
                                   pitch: c.threeD ? 65 : 0, heading: c.threeD ? (map.camera.heading == 0 ? 340 : map.camera.heading) : 0)
             map.setCamera(cam, animated: true)
+            if c.threeD { Task { [weak self] in try? await Task.sleep(nanoseconds: 800_000_000); self?.redrawDots() } }
         }
 
         // MARK: heat, popular (below it) and the veil (below both); Apple's labels stay on top
@@ -155,6 +157,9 @@ struct MapCanvas: UIViewRepresentable {
             dots = new.enumerated().map { DotAnnotation($0.element.coordinate, kind: $0.element.kind, index: $0.offset, movable: $0.element.movable) }
             map.addAnnotations(dots)
         }
+
+        /// Tilting the camera can drop the dots from the map: put them back
+        func redrawDots() { if let c = now, !c.dots.isEmpty { drawDots(c.dots) } }
 
         private func moveCursor(_ place: CLLocationCoordinate2D?) {
             guard let map = map else { return }
@@ -240,11 +245,17 @@ struct MapCanvas: UIViewRepresentable {
 /// Moving the camera only works once the map has a size
 final class CanvasMapView: MKMapView {
     private var waiting: MapFit?
+    var onTilt: (() -> Void)?
     var tilted = false                     // 3D: fitting a rect always gives a flat camera, so tilt it again afterwards
     func go(_ f: MapFit, animated: Bool) {
         guard bounds.width > 1, bounds.height > 1 else { waiting = f; return }
         setVisibleMapRect(f.rect, edgePadding: f.insets, animated: animated && window != nil && !tilted)
-        if tilted { setCamera(MKMapCamera(lookingAtCenter: centerCoordinate, fromDistance: camera.centerCoordinateDistance, pitch: 60, heading: 340), animated: false) }
+        guard tilted else { return }
+        DispatchQueue.main.async { [weak self] in               // after this layout pass, else the dots stay behind
+            guard let self = self, self.tilted else { return }
+            self.setCamera(MKMapCamera(lookingAtCenter: self.centerCoordinate, fromDistance: self.camera.centerCoordinateDistance, pitch: 60, heading: 340), animated: false)
+            self.onTilt?()
+        }
     }
     override func layoutSubviews() {
         super.layoutSubviews()

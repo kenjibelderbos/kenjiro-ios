@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      only: { description: "Screenshot numbers, e.g. 21 24 (empty = all)", default: "" }
 
 jobs:
   ipa:
@@ -149,6 +151,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 \
             | tee sim.log | grep -E "error:|\*\* BUILD"
       - name: Run and screenshot
+        env: { ONLY: "${{ inputs.only }}" }
         run: |
           # a preinstalled iPhone "Pro" on the newest iOS runtime (JSON, not text parsing)
           UDID=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("^iPhone [0-9]+ Pro$"))] | sort_by(.name) | last | .udid')
@@ -158,6 +161,7 @@ jobs:
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Kenjiro.app
           mkdir -p shots
           shot() { name=$1; shift
+            if [ -n "$ONLY" ]; then case " $ONLY " in *" ${name%%-*} "*) ;; *) return 0;; esac; fi
             xcrun simctl terminate "$UDID" eu.kenjiro.app 2>/dev/null || true
             xcrun simctl launch "$UDID" eu.kenjiro.app "$@"; sleep 7
             xcrun simctl io "$UDID" screenshot "shots/$name.png"; }
@@ -185,6 +189,7 @@ jobs:
           shot 22-routes-light -demo -tab routes -plan.style map -plan.mine YES
           shot 23-activity-middle -demo -open activity -middle
           shot 24-routes-3d -demo -tab routes -plan.3d YES -plan.style satellite
+          shot 26-routes-3d-night -demo -tab routes -plan.3d YES
           shot 25-map-3d-on -demo -tab map -map.style satellite -tilt
           # a screen that crashed leaves a report: fail instead of publishing a picture of the home screen
           ls ~/Library/Logs/DiagnosticReports/ | grep -i kenjiro && exit 1 || echo "no crashes"
